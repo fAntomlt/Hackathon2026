@@ -463,7 +463,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                         <div className="space-y-2">
                           <div className="p-2 rounded bg-[#0b1220] border border-slate-800 text-[11px] text-slate-300">
                             Vykdytojas: <strong className="text-amber-300">
-                              {currentIncident.assignedContractorName || currentIncident.assignedCrewId}
+                              {currentIncident.assignedContractorName || crews.find(c => c.id === currentIncident.assignedCrewId)?.callSign || currentIncident.assignedCrewId}
                             </strong>
                           </div>
 

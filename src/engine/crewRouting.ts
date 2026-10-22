@@ -1,0 +1,106 @@
+import { Crew, Incident } from '../types/grid';
+import { haversineKm } from './priorityModel';
+
+/**
+ * Crew routes: one crew sent to several incidents in order. Estimates travel from straight-line
+ * distance (× road factor) at an average speed, plus the incident's repair effort, to give each
+ * stop's arrival/finish time and when the whole route is done.
+ */
+
+const ROAD_FACTOR = 1.3;
+const SPEED_KMH = 50;
+const MINUTE = 60_000;
+
+export interface RouteStop {
+  incidentId: string;
+  assetId: string;
+  title: string;
+  lat: number;
+  lng: number;
+  travelMinutes: number;
+  repairMinutes: number;
+  arriveMs: number;
+  finishMs: number;
+  restored: boolean; // already restored (e.g. reported by the meters)
+}
+
+export interface CrewPlan {
+  crewId: string;
+  callSign: string;
+  origin: { lat: number; lng: number };
+  stops: RouteStop[];
+  startMs: number;
+  finishMs: number;
+  isDraft: boolean;
+}
+
+export function travelMinutes(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  return Math.round(((haversineKm(a, b) * ROAD_FACTOR) / SPEED_KMH) * 60);
+}
+
+export function repairMinutes(incident: Incident, crew: Crew): number {
+  return Math.round(incident.restorationEffortHours > 0 ? incident.restorationEffortHours * 60 : crew.estimatedRepairDurationMinutes);
+}
+
+/** Times for visiting `incidents` in the given order, starting at `startMs` from the crew's position. */
+export function planRoute(
+  crew: Crew,
+  incidents: Incident[],
+  positions: Map<string, { lat: number; lng: number }>,
+  startMs: number,
+  isDraft: boolean
+): CrewPlan {
+  const origin = { lat: crew.lat, lng: crew.lng };
+  let here = origin;
+  let t = startMs;
+  const stops: RouteStop[] = [];
+  for (const inc of incidents) {
+    const pos = positions.get(inc.assetId);
+    if (!pos) continue;
+    const restored = inc.status === 'Restored' || inc.status === 'Closed';
+    const travel = travelMinutes(here, pos);
+    // A stop the meters already report as restored is skipped (no repair time)
+    const repair = restored ? 0 : repairMinutes(inc, crew);
+    const arriveMs = t + travel * MINUTE;
+    const finishMs = arriveMs + repair * MINUTE;
+    stops.push({ incidentId: inc.id, assetId: inc.assetId, title: inc.title, ...pos, travelMinutes: travel, repairMinutes: repair, arriveMs, finishMs, restored });
+    here = pos;
+    t = finishMs;
+  }
+  return { crewId: crew.id, callSign: crew.callSign, origin, stops, startMs, finishMs: t, isDraft };
+}
+
+const CLASS_ORDER: Record<string, number> = { P1: 0, P2: 1, P3: 2, P4: 3 };
+
+/** Visit order: by priority class (P1 first), nearest next stop within the same class. */
+export function optimizeOrder(
+  crew: Crew,
+  incidents: Incident[],
+  positions: Map<string, { lat: number; lng: number }>
+): Incident[] {
+  const remaining = incidents.filter(i => positions.has(i.assetId));
+  const ordered: Incident[] = [];
+  let here = { lat: crew.lat, lng: crew.lng };
+  while (remaining.length) {
+    const bestClass = Math.min(...remaining.map(i => CLASS_ORDER[i.priority?.priorityClass ?? 'P4']));
+    const candidates = remaining.filter(i => CLASS_ORDER[i.priority?.priorityClass ?? 'P4'] === bestClass);
+    const next = candidates.sort((a, b) => travelMinutes(here, positions.get(a.assetId)!) - travelMinutes(here, positions.get(b.assetId)!))[0];
+    ordered.push(next);
+    remaining.splice(remaining.indexOf(next), 1);
+    here = positions.get(next.assetId)!;
+  }
+  return ordered;
+}
+
+export function formatDuration(minutes: number): string {
+  const m = Math.max(0, Math.round(minutes));
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  return rest ? `${h} h ${rest} min` : `${h} h`;
+}
+
+export function formatClockMs(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}

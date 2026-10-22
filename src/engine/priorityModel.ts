@@ -125,7 +125,7 @@ function customerScore(customers: number, reference: number): number {
   return Math.min(100, (100 * Math.log10(1 + Math.max(0, customers))) / Math.log10(1 + Math.max(2, reference)));
 }
 
-function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+export function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const rad = Math.PI / 180;
   const dLat = (b.lat - a.lat) * rad;
   const dLng = (b.lng - a.lng) * rad;
@@ -188,7 +188,7 @@ export function scoreCriteria(incident: Incident, ctx: PriorityContext): Record<
 
   // 6. Crew availability: nearest available crew's travel time
   let crews: { value: number; reason: string };
-  const assigned = ctx.crews.find(c => c.assignedIncidentId === incident.id);
+  const assigned = ctx.crews.find(c => c.assignedIncidentId === incident.id || c.id === incident.assignedCrewId);
   const pos = ctx.positions.get(incident.assetId);
   const available = ctx.crews.filter(c => c.status === 'AVAILABLE');
   if (assigned) {

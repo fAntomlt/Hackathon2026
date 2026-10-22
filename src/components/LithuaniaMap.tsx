@@ -4,6 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import { Crew, GridNode, TopologyLink, AssetState } from '../types/grid';
 import { LITHUANIA_MUNICIPALITIES, LITHUANIA_OUTLINE, Polygon } from '../data/lithuaniaGeo';
 import { PriorityClass } from '../engine/priorityModel';
+import { CrewPlan, formatClockMs, formatDuration } from '../engine/crewRouting';
 import { ZoomIn, ZoomOut, RotateCcw, Map as MapIcon, Tag, Crosshair } from 'lucide-react';
 
 /**
@@ -40,6 +41,11 @@ interface LithuaniaMapProps {
   stormCenters?: { lat: number; lng: number; label: string }[];
   // Shown when object positions are generated rather than real coordinates
   schematicNote?: string;
+  // Crew routes (dispatched and the one being built) and the clock they are measured against
+  crewPlans?: CrewPlan[];
+  nowMs?: number;
+  activeCrewId?: string | null;
+  onCrewClick?: (crewId: string) => void;
   // Changing this value resets the view to the whole country (e.g. on data source switch)
   resetViewKey?: string;
 }
@@ -143,6 +149,10 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
   stormCenters,
   schematicNote,
   resetViewKey,
+  crewPlans = [],
+  nowMs = Date.now(),
+  activeCrewId,
+  onCrewClick,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -154,6 +164,8 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
     nodes: L.LayerGroup;
     overlay: L.LayerGroup;
   } | null>(null);
+  const onCrewClickRef = useRef(onCrewClick);
+  onCrewClickRef.current = onCrewClick;
   const onSelectRef = useRef(onSelectAsset);
   onSelectRef.current = onSelectAsset;
 
@@ -404,24 +416,65 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
       }).addTo(layers.overlay);
     }
 
+    // Crew routes: line from the crew through its stops, numbered stop markers
+    for (const plan of crewPlans) {
+      if (!plan.stops.length) continue;
+      const color = plan.isDraft ? '#22d3ee' : '#f59e0b';
+      L.polyline(
+        [[plan.origin.lat, plan.origin.lng], ...plan.stops.map(s => [s.lat, s.lng] as L.LatLngTuple)],
+        { color, weight: 2.5, opacity: 0.9, dashArray: plan.isDraft ? '6 5' : undefined, interactive: false }
+      ).addTo(layers.overlay);
+      plan.stops.forEach((s, i) => {
+        const done = s.restored || (!plan.isDraft && nowMs >= s.finishMs);
+        L.marker([s.lat, s.lng], {
+          icon: L.divIcon({
+            className: '',
+            html: `<div class="storm-route-stop ${done ? 'done' : plan.isDraft ? 'draft' : ''}">${i + 1}</div>`,
+            iconSize: [0, 0],
+          }),
+        })
+          .bindTooltip(
+            `<b>${escapeHtml(plan.callSign)} · ${i + 1}</b> ${escapeHtml(s.title)}<br>` +
+              (s.restored ? 'jau atstatyta' : `atvyks ${formatClockMs(s.arriveMs)}, baigs ${formatClockMs(s.finishMs)}`),
+            { direction: 'top', className: 'storm-map-tooltip' }
+          )
+          .addTo(layers.overlay);
+      });
+    }
+
     for (const crew of crews) {
       const busy = crew.status !== 'AVAILABLE';
+      const plan = crewPlans.find(p => p.crewId === crew.id && !p.isDraft);
+      // Estimated time until the crew's route is finished, shown next to the crew
+      const eta = plan && plan.stops.length
+        ? nowMs >= plan.finishMs
+          ? ' ✓'
+          : ` ⏱ ${formatDuration((plan.finishMs - nowMs) / 60_000)}`
+        : '';
       L.marker([crew.lat, crew.lng], {
+        zIndexOffset: 1000,
         icon: L.divIcon({
           className: '',
-          html: `<div class="storm-crew-pin ${busy ? 'busy' : ''}">🚚</div>`,
+          html: `<div class="storm-crew-pin ${busy ? 'busy' : ''} ${crew.id === activeCrewId ? 'active' : ''}">🚚${eta}</div>`,
           iconSize: [0, 0],
         }),
       })
         .bindTooltip(
           `<b>${escapeHtml(crew.callSign)} · ${escapeHtml(crew.name)}</b><br>${escapeHtml(crew.currentLocation)}<br>${
-            crew.status === 'AVAILABLE' ? 'Laisva' : crew.status === 'EN_ROUTE' ? 'Kelyje' : 'Darbai objekte'
+            plan && plan.stops.length
+              ? `Maršrutas: ${plan.stops.length} obj., pašalinta iki ${formatClockMs(plan.finishMs)}`
+              : crew.status === 'AVAILABLE'
+              ? 'Laisva – spauskite, kad sudarytumėte maršrutą'
+              : crew.status === 'EN_ROUTE'
+              ? 'Kelyje'
+              : 'Darbai objekte'
           }`,
           { direction: 'top', className: 'storm-map-tooltip' }
         )
+        .on('click', () => onCrewClickRef.current?.(crew.id))
         .addTo(layers.overlay);
     }
-  }, [nodes, links, crews, nodeById, zoom, selectedAsset, highlightedIncidentAssetId, stormCenters, showLabels, regions, priorityByAsset]);
+  }, [nodes, links, crews, nodeById, zoom, selectedAsset, highlightedIncidentAssetId, stormCenters, showLabels, regions, priorityByAsset, crewPlans, nowMs, activeCrewId]);
 
   // ---- Fly to the requested asset ----
   useEffect(() => {

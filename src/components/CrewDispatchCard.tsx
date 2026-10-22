@@ -1,0 +1,156 @@
+import React from 'react';
+import { CheckCircle2, ListOrdered, Plus, Send, Truck, X } from 'lucide-react';
+import { Crew, Incident } from '../types/grid';
+import { CrewPlan, formatClockMs, formatDuration } from '../engine/crewRouting';
+import { PriorityBadge } from './PriorityModelViews';
+
+interface CrewDispatchCardProps {
+  crew: Crew;
+  plan: CrewPlan;
+  incidentsById: Map<string, Incident>;
+  nowMs: number;
+  selectedIncident: Incident | null; // offered as "add selected"
+  onRemoveStop: (incidentId: string) => void;
+  onAddIncident: (incidentId: string) => void;
+  onOptimize: () => void;
+  onSend: () => void;
+  onEdit: () => void;
+  onFinish: () => void;
+  onCancel: () => void;
+  onClose: () => void;
+}
+
+/** Route of one crew: draft (being built on the map) or dispatched, with per-stop and total ETA. */
+export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
+  crew,
+  plan,
+  incidentsById,
+  nowMs,
+  selectedIncident,
+  onRemoveStop,
+  onAddIncident,
+  onOptimize,
+  onSend,
+  onEdit,
+  onFinish,
+  onCancel,
+  onClose,
+}) => {
+  const done = !plan.isDraft && plan.stops.length > 0 && nowMs >= plan.finishMs;
+  const remaining = plan.finishMs - (plan.isDraft ? plan.startMs : nowMs);
+  const canAddSelected =
+    plan.isDraft && selectedIncident && !plan.stops.some(s => s.incidentId === selectedIncident.id) && selectedIncident.status !== 'Restored';
+
+  return (
+    <div
+      onMouseDown={e => e.stopPropagation()}
+      onWheel={e => e.stopPropagation()}
+      className="absolute top-14 left-3 z-[1000] w-80 max-h-[70%] flex flex-col bg-[#0f172a]/95 backdrop-blur-md border border-cyan-500/40 rounded-xl shadow-2xl text-[11px] font-mono"
+    >
+      <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800">
+        <div className="flex items-center gap-2">
+          <Truck className="w-4 h-4 text-cyan-400" />
+          <div>
+            <div className="font-bold text-slate-100">{crew.callSign}</div>
+            <div className="text-[10px] text-slate-500">{plan.isDraft ? 'Naujas maršrutas' : done ? 'Darbai baigti (įvert.)' : 'Maršrutas vykdomas'}</div>
+          </div>
+        </div>
+        <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-100 rounded hover:bg-slate-800" title="Uždaryti">
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1.5">
+        {plan.stops.length === 0 && (
+          <div className="text-slate-500 font-sans">Spauskite gedimus žemėlapyje – jie bus pridėti į maršrutą.</div>
+        )}
+        {plan.stops.map((s, i) => {
+          const inc = incidentsById.get(s.incidentId);
+          const stopDone = s.restored || (!plan.isDraft && nowMs >= s.finishMs);
+          return (
+            <div key={s.incidentId} className="flex items-start gap-2">
+              <span
+                className={`mt-0.5 w-4 h-4 shrink-0 rounded-full text-[9px] font-bold flex items-center justify-center ${
+                  stopDone ? 'bg-emerald-500 text-slate-950' : plan.isDraft ? 'bg-cyan-400 text-slate-950' : 'bg-amber-400 text-slate-950'
+                }`}
+              >
+                {i + 1}
+              </span>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-1 min-w-0">
+                  <PriorityBadge priority={inc?.priority} />
+                  <span className="text-slate-200 truncate" title={s.title}>
+                    {s.title}
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  {s.restored
+                    ? 'jau atstatyta'
+                    : `kelias ${formatDuration(s.travelMinutes)} · ${formatClockMs(s.arriveMs)}–${formatClockMs(s.finishMs)}`}
+                </div>
+              </div>
+              {plan.isDraft && (
+                <button onClick={() => onRemoveStop(s.incidentId)} className="p-0.5 text-slate-500 hover:text-red-400" title="Pašalinti">
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {plan.stops.length > 0 && (
+        <div className="px-3 py-2 border-t border-slate-800 flex items-center justify-between">
+          <span className="text-slate-400">Pašalinta iki</span>
+          <span className="text-amber-300 font-bold text-xs">
+            {formatClockMs(plan.finishMs)}
+            {!done && <span className="text-slate-400 font-normal"> · {formatDuration(remaining / 60_000)}</span>}
+          </span>
+        </div>
+      )}
+
+      <div className="px-3 pb-3 pt-1 flex flex-wrap gap-1.5">
+        {plan.isDraft ? (
+          <>
+            {canAddSelected && (
+              <button onClick={() => onAddIncident(selectedIncident!.id)} className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1">
+                <Plus className="w-3 h-3" /> Pasirinktą
+              </button>
+            )}
+            {plan.stops.length > 1 && (
+              <button onClick={onOptimize} className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1" title="P1 pirmiausia, tada artimiausi">
+                <ListOrdered className="w-3 h-3" /> Optimizuoti
+              </button>
+            )}
+            <button
+              onClick={onSend}
+              disabled={plan.stops.length === 0}
+              className="ml-auto px-3 py-1 rounded bg-cyan-500 hover:bg-cyan-400 disabled:opacity-30 text-slate-950 font-bold flex items-center gap-1"
+            >
+              <Send className="w-3 h-3" /> Siųsti
+            </button>
+            <button onClick={onCancel} className="px-2 py-1 rounded text-slate-400 hover:text-slate-200">
+              Atšaukti
+            </button>
+          </>
+        ) : (
+          <>
+            <button onClick={onEdit} className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">
+              Keisti
+            </button>
+            <button
+              onClick={onFinish}
+              className="ml-auto px-3 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold flex items-center gap-1"
+              title="Pažymėti visus objektus atstatytais ir grąžinti brigadą"
+            >
+              <CheckCircle2 className="w-3 h-3" /> Užbaigti
+            </button>
+            <button onClick={onCancel} className="px-2 py-1 rounded text-slate-400 hover:text-red-300" title="Atšaukti maršrutą">
+              Atšaukti
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
