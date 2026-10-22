@@ -39,7 +39,7 @@ import {
 import { Header, DataMode } from './components/Header';
 import { DatasetTimeline } from './components/DatasetTimeline';
 import { KpiBar } from './components/KpiBar';
-import { FakeGridMap } from './components/FakeGridMap';
+import { LithuaniaMap, MapFocusRequest } from './components/LithuaniaMap';
 import { UnifiedOperationsPanel } from './components/UnifiedOperationsPanel';
 import { AssetInspector } from './components/AssetInspector';
 import { DataImportModal } from './components/DataImportModal';
@@ -56,6 +56,10 @@ export default function App() {
   const [cursorMs, setCursorMs] = useState<number>(0);
   // Dispatcher actions in data mode, re-applied whenever incidents are recomputed for a new cursor time
   const [incidentOverrides, setIncidentOverrides] = useState<Record<string, Partial<Incident>>>({});
+
+  // Map fly-to requests (set on user selection only, so recomputing data never moves the map)
+  const [focusRequest, setFocusRequest] = useState<MapFocusRequest | null>(null);
+  const focusOnAsset = (assetId: string) => setFocusRequest({ assetId, nonce: Date.now() });
 
   // Simulation Stage (1 to 6)
   const [currentStage, setCurrentStage] = useState<SimulationStage>(1);
@@ -126,7 +130,6 @@ export default function App() {
       // Restoration seen in the meter data wins over a stale dispatcher status
       return inc.status === 'Restored' ? { ...inc, ...override, status: inc.status, restorationEta: inc.restorationEta } : { ...inc, ...override };
     });
-    const grid = buildGrid(datasetIndex, incidents);
     // Free crews whose incident the meters report as restored
     const restoredIds = new Set(incidents.filter(i => i.status === 'Restored').map(i => i.id));
     setCrews(prev =>
@@ -139,13 +142,20 @@ export default function App() {
         : prev
     );
     setRawIncidents(incidents);
-    setNodes(grid.nodes);
-    setLinks(grid.links);
     setSelectedIncident(prev => {
       const same = prev && incidents.find(i => i.id === prev.id);
       return same ?? incidents.find(i => i.status !== 'Restored') ?? incidents[0] ?? null;
     });
   }, [dataMode, datasetIndex, dayIncidents, cursorMs, incidentOverrides]);
+
+  // Data mode map: rebuilt when incidents change; the selected incident's area also shows its transformers
+  const focusedIncidentAssetId = selectedIncident?.assetId;
+  useEffect(() => {
+    if (dataMode !== 'EXCEL' || !datasetIndex) return;
+    const grid = buildGrid(datasetIndex, rawIncidents, focusedIncidentAssetId);
+    setNodes(grid.nodes);
+    setLinks(grid.links);
+  }, [dataMode, datasetIndex, rawIncidents, focusedIncidentAssetId]);
 
   const handleDataModeChange = (mode: DataMode) => {
     if (mode === dataMode) return;
@@ -289,6 +299,11 @@ export default function App() {
     }
     return getTelemetryForStage(currentStage);
   }, [currentStage, dataMode, datasetIndex, selectedDay, cursorMs]);
+
+  const activeIncidentAssetIds = useMemo(
+    () => rankedIncidents.filter(i => i.status !== 'Restored' && i.status !== 'Closed').map(i => i.assetId),
+    [rankedIncidents]
+  );
 
   // Map storm cells over the regions with the most active incidents (data mode)
   const stormCenters = useMemo(() => {
@@ -462,15 +477,16 @@ export default function App() {
 
       {/* 3. Main Operational Canvas */}
       <div className="flex-1 flex overflow-hidden relative">
-        {/* CENTER / DOMINANT: Vector Fake Grid Map */}
+        {/* CENTER / DOMINANT: Lithuania map */}
         <div className="flex-1 h-full relative">
-          <FakeGridMap
+          <LithuaniaMap
             nodes={nodes}
             links={links}
             crews={crews}
             selectedAsset={selectedAsset}
             onSelectAsset={node => {
               setSelectedAsset(node);
+              focusOnAsset(node.id);
               const relatedInc = rankedIncidents.find(
                 i => i.assetId === node.id || i.assetId === node.parentId
               );
@@ -479,9 +495,12 @@ export default function App() {
               }
             }}
             highlightedIncidentAssetId={selectedIncident?.assetId}
-            stormActive={dataMode === 'EXCEL' ? Boolean(stormCenters?.length) : currentStage >= 2 && currentStage <= 5}
+            focusRequest={focusRequest}
+            activeIncidentAssetIds={activeIncidentAssetIds}
             regions={dataMode === 'EXCEL' ? datasetIndex?.dataset.regions : undefined}
             stormCenters={stormCenters}
+            schematicNote={dataMode === 'EXCEL' ? 'Objektų vietos schematinės (duomenyse nėra koordinačių)' : undefined}
+            resetViewKey={dataMode}
           />
 
           {/* Toggle Button to Collapse/Expand Right Panel */}
@@ -514,6 +533,7 @@ export default function App() {
               }
               onSelectIncident={inc => {
                 setSelectedIncident(inc);
+                focusOnAsset(inc.assetId);
                 const matchingNode = nodes.find(n => n.id === inc.assetId);
                 if (matchingNode) {
                   setSelectedAsset(matchingNode);

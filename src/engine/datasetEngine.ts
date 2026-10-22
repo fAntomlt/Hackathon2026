@@ -687,7 +687,11 @@ const STATUS_RANK: Record<AssetState, number> = {
  * Map nodes: all regions, substations and feeders, plus transformers that are themselves the
  * incident asset (rendering all ~3,300 transformers would swamp the SVG map).
  */
-export function buildGrid(index: DatasetIndex, incidents: Incident[]): { nodes: GridNode[]; links: TopologyLink[] } {
+export function buildGrid(
+  index: DatasetIndex,
+  incidents: Incident[],
+  focusAssetId?: string
+): { nodes: GridNode[]; links: TopologyLink[] } {
   const state = new Map<string, AssetState>();
   const raise = (id: string, s: AssetState) => {
     if (STATUS_RANK[s] > STATUS_RANK[state.get(id) ?? 'HEALTHY']) state.set(id, s);
@@ -707,6 +711,15 @@ export function buildGrid(index: DatasetIndex, incidents: Incident[]): { nodes: 
     } else if (index.substations.has(inc.assetId)) {
       (index.feedersBySubstation.get(inc.assetId) ?? []).forEach(f => raise(f.id, s));
     }
+  }
+
+  // The focused (selected) feeder/substation also shows its transformers, so zooming in reveals the affected area
+  if (focusAssetId && !index.transformers.has(focusAssetId)) {
+    transformersUnder(index, focusAssetId).forEach(trId => {
+      shownTransformers.add(trId);
+      const feederId = index.transformers.get(trId)!.feederId;
+      raise(trId, state.get(feederId) ?? state.get(focusAssetId) ?? 'HEALTHY');
+    });
   }
 
   const pos = (id: string) => index.positions.get(id) ?? { lat: 55, lng: 24.5 };

@@ -28,17 +28,6 @@ interface FakeGridMapProps {
   onSelectAsset: (asset: GridNode) => void;
   highlightedIncidentAssetId?: string;
   stormActive?: boolean;
-  // Excel data mode: regions drive the sector picker, background labels and map bounds.
-  regions?: MapRegion[];
-  // Excel data mode: where to draw storm cells (regions with the most active incidents).
-  stormCenters?: { lat: number; lng: number; label: string }[];
-}
-
-export interface MapRegion {
-  id: string;
-  name: string;
-  lat: number;
-  lng: number;
 }
 
 // Geographic bounds for central/eastern Lithuania (Jonava, Molėtai, Švenčionėliai, Rimkai)
@@ -59,8 +48,6 @@ export const FakeGridMap: React.FC<FakeGridMapProps> = ({
   onSelectAsset,
   highlightedIncidentAssetId,
   stormActive = true,
-  regions,
-  stormCenters,
 }) => {
   // Pan and Zoom state
   const [zoom, setZoom] = useState<number>(1);
@@ -72,32 +59,14 @@ export const FakeGridMap: React.FC<FakeGridMapProps> = ({
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [activeCrewPopover, setActiveCrewPopover] = useState<Crew | null>(null);
 
-  const [activeRegionId, setActiveRegionId] = useState<string>('ALL');
-
   const containerRef = useRef<HTMLDivElement>(null);
-
-  // Demo mode uses the fixed eastern-Lithuania frame; data mode fits all nodes.
-  const bounds = useMemo(() => {
-    if (!regions || nodes.length === 0) {
-      return { minLat: MIN_LAT, maxLat: MAX_LAT, minLng: MIN_LNG, maxLng: MAX_LNG };
-    }
-    const lats = nodes.map(n => n.lat);
-    const lngs = nodes.map(n => n.lng);
-    const pad = 0.05;
-    return {
-      minLat: Math.min(...lats) - pad,
-      maxLat: Math.max(...lats) + pad,
-      minLng: Math.min(...lngs) - pad,
-      maxLng: Math.max(...lngs) + pad,
-    };
-  }, [regions, nodes]);
 
   // Convert WGS84 coordinates to SVG Cartesian Coordinates
   const projectCoords = (lat: number, lng: number): { x: number; y: number } => {
     // Mercator-like projection mapped to SVG viewport
-    const xRatio = (lng - bounds.minLng) / (bounds.maxLng - bounds.minLng);
+    const xRatio = (lng - MIN_LNG) / (MAX_LNG - MIN_LNG);
     // Invert Y because latitude goes North-up, SVG goes down
-    const yRatio = 1 - (lat - bounds.minLat) / (bounds.maxLat - bounds.minLat);
+    const yRatio = 1 - (lat - MIN_LAT) / (MAX_LAT - MIN_LAT);
 
     const padding = 70;
     const x = padding + xRatio * (SVG_WIDTH - padding * 2);
@@ -114,31 +83,7 @@ export const FakeGridMap: React.FC<FakeGridMapProps> = ({
       map.set(node.id, { x, y, node });
     });
     return map;
-  }, [nodes, bounds]);
-
-  // Pans/zooms so that an SVG point ends up in the middle of the viewport.
-  const focusSvgPoint = (point: { x: number; y: number }, targetZoom: number) => {
-    const el = containerRef.current;
-    if (!el) return;
-    const w = el.clientWidth;
-    const h = el.clientHeight;
-    const scale = Math.min(w / SVG_WIDTH, h / SVG_HEIGHT);
-    const px = (w - SVG_WIDTH * scale) / 2 + point.x * scale;
-    const py = (h - SVG_HEIGHT * scale) / 2 + point.y * scale;
-    setZoom(targetZoom);
-    setPan({ x: (w / 2 - px) * targetZoom, y: (h / 2 - py) * targetZoom });
-  };
-
-  const handleSelectRegion = (regionId: string) => {
-    setActiveRegionId(regionId);
-    const region = regions?.find(r => r.id === regionId);
-    if (!region) {
-      setZoom(1);
-      setPan({ x: 0, y: 0 });
-      return;
-    }
-    focusSvgPoint(projectCoords(region.lat, region.lng), 3.2);
-  };
+  }, [nodes]);
 
   // Sector zoom targets
   const handleSelectSector = (sector: 'ALL' | 'JONAVA' | 'MOLETAI' | 'SVENCIONELIAI' | 'RIMKAI') => {
@@ -207,21 +152,7 @@ export const FakeGridMap: React.FC<FakeGridMapProps> = ({
         <span className="text-[11px] font-mono text-slate-400 uppercase tracking-wider px-1">
           Sektorius:
         </span>
-        {regions ? (
-          <select
-            value={activeRegionId}
-            onMouseDown={e => e.stopPropagation()}
-            onChange={e => handleSelectRegion(e.target.value)}
-            className="bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-[11px] font-mono text-slate-200"
-          >
-            <option value="ALL">Visi regionai</option>
-            {regions.map(r => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
-          </select>
-        ) : (['ALL', 'JONAVA', 'MOLETAI', 'SVENCIONELIAI', 'RIMKAI'] as const).map(sec => (
+        {(['ALL', 'JONAVA', 'MOLETAI', 'SVENCIONELIAI', 'RIMKAI'] as const).map(sec => (
           <button
             key={sec}
             onClick={e => {
@@ -295,8 +226,7 @@ export const FakeGridMap: React.FC<FakeGridMapProps> = ({
         <button
           onClick={e => {
             e.stopPropagation();
-            if (regions) handleSelectRegion('ALL');
-            else handleSelectSector('ALL');
+            handleSelectSector('ALL');
           }}
           className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white"
           title="Atstatyti vaizdą"
@@ -373,31 +303,8 @@ export const FakeGridMap: React.FC<FakeGridMapProps> = ({
         <rect width={SVG_WIDTH} height={SVG_HEIGHT} fill="#080d19" />
         <rect width={SVG_WIDTH} height={SVG_HEIGHT} fill="url(#gridPattern)" />
 
-        {/* 2a. Data mode: 110 kV area labels */}
-        {regions && (
-          <g opacity="0.7">
-            {regions.map(r => {
-              const { x, y } = projectCoords(r.lat, r.lng);
-              return (
-                <text
-                  key={r.id}
-                  x={x}
-                  y={y - 34}
-                  textAnchor="middle"
-                  fill="#334155"
-                  fontSize="12"
-                  fontFamily="monospace"
-                  letterSpacing="2"
-                >
-                  {r.name.toUpperCase()}
-                </text>
-              );
-            })}
-          </g>
-        )}
-
         {/* 2. Stylized Lithuania Regional Outlines (Lithuania Eastern/Central corridor) */}
-        {!regions && <g opacity="0.6">
+        <g opacity="0.6">
           {/* Schematic boundary of Lithuania Aukštaitija & Central District */}
           <path
             d="M 120 480 Q 200 450 320 540 T 560 480 T 800 520 T 1080 430 L 1120 220 Q 980 140 850 160 T 600 120 T 350 160 T 140 280 Z"
@@ -420,25 +327,10 @@ export const FakeGridMap: React.FC<FakeGridMapProps> = ({
           <text x="210" y="440" fill="#334155" fontSize="12" fontFamily="monospace" letterSpacing="2">
             RIMKAI / KAUNO KRYPTIS
           </text>
-        </g>}
+        </g>
 
         {/* 3. Storm Radar Cell Overlay (Centered on Jonava & Molėtai) */}
-        {showRadar && stormActive && stormCenters && (
-          <g>
-            {stormCenters.map(c => {
-              const { x, y } = projectCoords(c.lat, c.lng);
-              return (
-                <g key={c.label}>
-                  <circle cx={x} cy={y} r="70" fill="url(#stormRadarGradient)" />
-                  <text x={x} y={y - 74} textAnchor="middle" fill="#f87171" fontSize="10" fontFamily="monospace" opacity="0.8">
-                    ⛈ {c.label}
-                  </text>
-                </g>
-              );
-            })}
-          </g>
-        )}
-        {showRadar && stormActive && !stormCenters && (
+        {showRadar && stormActive && (
           <g>
             <circle cx="340" cy="360" r="140" fill="url(#stormRadarGradient)" />
             <circle cx="680" cy="300" r="160" fill="url(#stormRadarGradient)" />
@@ -574,14 +466,11 @@ export const FakeGridMap: React.FC<FakeGridMapProps> = ({
             const isCritical = Boolean(node.criticalFacility);
             const isTransformer = node.type === 'TRANSFORMER';
             const isFeeder = node.type === 'FEEDER';
-            // Data mode draws hundreds of nodes: shrink them and pulse only the focused one
-            const nodeScale = regions && !isSelected && !isIncidentAsset ? 0.55 : 1;
-            const showPulse = node.status === 'CONFIRMED_OUTAGE' && (!regions || isSelected || isIncidentAsset);
 
             return (
               <g
                 key={node.id}
-                transform={`translate(${pos.x}, ${pos.y}) scale(${nodeScale})`}
+                transform={`translate(${pos.x}, ${pos.y})`}
                 onClick={e => {
                   e.stopPropagation();
                   onSelectAsset(node);
@@ -589,7 +478,7 @@ export const FakeGridMap: React.FC<FakeGridMapProps> = ({
                 className="cursor-pointer group"
               >
                 {/* Pulsing ring for confirmed outages */}
-                {showPulse && (
+                {node.status === 'CONFIRMED_OUTAGE' && (
                   <circle
                     r={isSubstation ? 22 : 16}
                     fill="none"
@@ -652,8 +541,7 @@ export const FakeGridMap: React.FC<FakeGridMapProps> = ({
                 )}
 
                 {/* Labels */}
-                {/* Data-mode 10 kV substations stay unlabelled unless selected (there are ~100 of them) */}
-                {showLabels && ((isSubstation && node.voltageLevel !== '10kV') || isCritical || isSelected || isIncidentAsset) && (
+                {showLabels && (isSubstation || isCritical || isSelected || isIncidentAsset) && (
                   <g transform="translate(0, 20)">
                     <rect
                       x="-60"
