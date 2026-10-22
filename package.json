@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "check:priority": "tsx scripts/check-priority-model.ts"
+    "check:priority": "tsx scripts/check-priority-model.ts",
+    "check:closure": "tsx scripts/check-fault-closure.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

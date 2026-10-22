@@ -6,6 +6,7 @@ export interface KpiExtras {
   p1: number;
   p2: number;
   safetyEscalations: number;
+  awaitingConfirmation: number; // all fault points either closed or waiting for evidence
   faultedFeeders: number;
   totalFeeders: number;
   faultedStations: number; // substations + transformers
@@ -60,6 +61,7 @@ export const KpiBar: React.FC<KpiBarProps> = ({ kpis, extras, stormFront }) => {
             <>
               <span className="text-red-400">P1 {extras.p1}</span> · <span className="text-orange-300">P2 {extras.p2}</span>
               {extras.safetyEscalations > 0 && <span className="text-red-300"> · ⚠ {extras.safetyEscalations}</span>}
+              {extras.awaitingConfirmation > 0 && <span className="text-teal-300"> · laukia patv. {extras.awaitingConfirmation}</span>}
             </>
           ) : undefined
         }

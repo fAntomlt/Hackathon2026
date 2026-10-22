@@ -10,6 +10,8 @@ import { haversineKm } from './priorityModel';
 const ROAD_FACTOR = 1.3;
 const SPEED_KMH = 50;
 const MINUTE = 60_000;
+/** On-site check of a point whose supply is already back but not yet confirmed. */
+const INSPECTION_MINUTES = 20;
 
 export interface RouteStop {
   incidentId: string;
@@ -21,7 +23,9 @@ export interface RouteStop {
   repairMinutes: number;
   arriveMs: number;
   finishMs: number;
-  restored: boolean; // already restored (e.g. reported by the meters)
+  restored: boolean; // incident closed – nothing to do
+  confirmed: boolean; // the crew confirmed the primary point (repair done)
+  inspectionOnly: boolean; // supply already back: the crew only checks and confirms on site
 }
 
 export interface CrewPlan {
@@ -58,12 +62,26 @@ export function planRoute(
     const pos = positions.get(inc.assetId);
     if (!pos) continue;
     const restored = inc.status === 'Restored' || inc.status === 'Closed';
+    const confirmed = restored || Boolean(inc.closure?.primaryFieldConfirmed);
+    const inspectionOnly = !confirmed && Boolean(inc.closure?.primaryTelemetryRestored);
     const travel = travelMinutes(here, pos);
-    // A stop the meters already report as restored is skipped (no repair time)
-    const repair = restored ? 0 : repairMinutes(inc, crew);
+    // Confirmed stops take no more time; energised-but-unconfirmed ones still need an on-site check
+    const repair = confirmed ? 0 : inspectionOnly ? INSPECTION_MINUTES : repairMinutes(inc, crew);
     const arriveMs = t + travel * MINUTE;
     const finishMs = arriveMs + repair * MINUTE;
-    stops.push({ incidentId: inc.id, assetId: inc.assetId, title: inc.title, ...pos, travelMinutes: travel, repairMinutes: repair, arriveMs, finishMs, restored });
+    stops.push({
+      incidentId: inc.id,
+      assetId: inc.assetId,
+      title: inc.title,
+      ...pos,
+      travelMinutes: travel,
+      repairMinutes: repair,
+      arriveMs,
+      finishMs,
+      restored,
+      confirmed,
+      inspectionOnly,
+    });
     here = pos;
     t = finishMs;
   }

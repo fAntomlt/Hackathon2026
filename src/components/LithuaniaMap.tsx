@@ -54,6 +54,7 @@ const STATUS_COLOR: Record<AssetState, string> = {
   CONFIRMED_OUTAGE: '#ef4444',
   PROBABLE_OUTAGE: '#f59e0b',
   RESTORED: '#10b981',
+  AWAITING_CONFIRMATION: '#2dd4bf',
   HEALTHY: '#38bdf8',
   UNKNOWN: '#64748b',
 };
@@ -428,7 +429,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
         { color, weight: 2.5, opacity: 0.9, dashArray: plan.isDraft ? '6 5' : undefined, interactive: false }
       ).addTo(layers.overlay);
       plan.stops.forEach((s, i) => {
-        const done = s.restored || (!plan.isDraft && nowMs >= s.finishMs);
+        const done = s.confirmed;
         L.marker([s.lat, s.lng], {
           icon: L.divIcon({
             className: '',
@@ -449,9 +450,12 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
       const busy = crew.status !== 'AVAILABLE';
       const plan = crewPlans.find(p => p.crewId === crew.id && !p.isDraft);
       // Estimated time until the crew's route is finished, shown next to the crew
+      // ✓ only once every stop is confirmed in the field; an elapsed estimate alone is not completion
       const eta = plan && plan.stops.length
-        ? nowMs >= plan.finishMs
+        ? plan.stops.every(s => s.confirmed)
           ? ' ✓'
+          : nowMs >= plan.finishMs
+          ? ' ⏱ laukia patvirt.'
           : ` ⏱ ${formatDuration((plan.finishMs - nowMs) / 60_000)}`
         : '';
       L.marker([crew.lat, crew.lng], {

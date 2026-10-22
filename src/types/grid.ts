@@ -10,6 +10,7 @@ export type AssetState =
   | 'CONFIRMED_OUTAGE'
   | 'PROBABLE_OUTAGE'
   | 'RESTORED'
+  | 'AWAITING_CONFIRMATION' // energised again, fault points not all confirmed yet
   | 'UNKNOWN';
 
 export type TelemetryEventType =
@@ -161,6 +162,9 @@ export interface Incident {
   consumerCategory?: 'I KATEGORIJA' | 'II KATEGORIJA' | 'III KATEGORIJA';
   // Priority model result (src/engine/priorityModel.ts)
   priority?: import('../engine/priorityModel').PriorityAssessment;
+  // Fault points and their closure state (src/engine/faultClosure.ts)
+  faultPoints?: import('../engine/faultClosure').FaultPoint[];
+  closure?: import('../engine/faultClosure').ClosureSummary;
   // Excel data mode only
   threePhaseShare?: number; // share of three-phase (business) meters under the asset
   detectionSource?: 'TELEMETRY' | 'COMPLAINTS';

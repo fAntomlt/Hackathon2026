@@ -43,6 +43,7 @@ import { DatasetTimeline } from './components/DatasetTimeline';
 import { KpiBar } from './components/KpiBar';
 import { LithuaniaMap, MapFocusRequest } from './components/LithuaniaMap';
 import { CrewDispatchCard } from './components/CrewDispatchCard';
+import { FieldReport, FieldStatus, applyClosure, isIncidentClosed } from './engine/faultClosure';
 import { CrewPlan, formatClockMs, formatDuration, optimizeOrder, planRoute } from './engine/crewRouting';
 import { UnifiedOperationsPanel } from './components/UnifiedOperationsPanel';
 import { AssetInspector } from './components/AssetInspector';
@@ -75,6 +76,8 @@ export default function App() {
   }, []);
 
   const [mapLayers, setMapLayers] = useState<MapLayers>(DEFAULT_MAP_LAYERS);
+  // Field confirmations per fault point (crew reports / dispatcher), see engine/faultClosure.ts
+  const [fieldReports, setFieldReports] = useState<Record<string, FieldReport>>({});
 
   // Map fly-to requests (set on user selection only, so recomputing data never moves the map)
   const [focusRequest, setFocusRequest] = useState<MapFocusRequest | null>(null);
@@ -151,19 +154,6 @@ export default function App() {
       // Restoration seen in the meter data wins over a stale dispatcher status
       return inc.status === 'Restored' ? { ...inc, ...override, status: inc.status, restorationEta: inc.restorationEta } : { ...inc, ...override };
     });
-    // Free crews whose incident the meters report as restored
-    const restoredIds = new Set(incidents.filter(i => i.status === 'Restored').map(i => i.id));
-    // (crews on a multi-stop route stay on it until the dispatcher finishes the route)
-    const isFreed = (c: Crew) => c.assignedIncidentId && restoredIds.has(c.assignedIncidentId) && !crewRoutesRef.current[c.id];
-    setCrews(prev =>
-      prev.some(isFreed)
-        ? prev.map(c =>
-            isFreed(c)
-              ? { ...c, status: 'AVAILABLE', assignedIncidentId: undefined }
-              : c
-          )
-        : prev
-    );
     setRawIncidents(incidents);
     setSelectedIncident(prev => {
       const same = prev && incidents.find(i => i.id === prev.id);
@@ -174,12 +164,32 @@ export default function App() {
 
   // Data mode map: rebuilt when incidents change; the selected incident's area also shows its transformers
   const focusedIncidentAssetId = selectedIncident?.assetId;
+
+  // Fault closure rules: an incident is closed only when each of its fault points is
+  const closedIncidents = useMemo(() => rawIncidents.map(i => applyClosure(i, fieldReports)), [rawIncidents, fieldReports]);
+
+  // Crews not on a route are released once their incident is closed
+  useEffect(() => {
+    const closedIds = new Set(closedIncidents.filter(isIncidentClosed).map(i => i.id));
+    const isFreed = (c: Crew) => Boolean(c.assignedIncidentId && closedIds.has(c.assignedIncidentId) && !crewRoutesRef.current[c.id]);
+    setCrews(prev => (prev.some(isFreed) ? prev.map(c => (isFreed(c) ? { ...c, status: 'AVAILABLE', assignedIncidentId: undefined } : c)) : prev));
+  }, [closedIncidents]);
+
+  const reportField = (pointId: string, status: FieldStatus, by: string, manualClose = false) =>
+    setFieldReports(prev => ({ ...prev, [pointId]: { status, at: nowMs, by, manualClose } }));
+
+  // Field confirmation of the incident's primary point (relay / substation / TP) – downstream points are untouched
+  const confirmPrimaryFixed = (incidentId: string, by: string) => {
+    const inc = closedIncidents.find(i => i.id === incidentId);
+    const primary = inc?.faultPoints?.find(p => p.role === 'PRIMARY');
+    if (primary) reportField(primary.id, 'FIXED', by);
+  };
   useEffect(() => {
     if (dataMode !== 'EXCEL' || !datasetIndex) return;
-    const grid = buildGrid(datasetIndex, rawIncidents, focusedIncidentAssetId);
+    const grid = buildGrid(datasetIndex, closedIncidents, focusedIncidentAssetId);
     setNodes(grid.nodes);
     setLinks(grid.links);
-  }, [dataMode, datasetIndex, rawIncidents, focusedIncidentAssetId]);
+  }, [dataMode, datasetIndex, closedIncidents, focusedIncidentAssetId]);
 
   const handleDataModeChange = (mode: DataMode) => {
     if (mode === dataMode) return;
@@ -188,6 +198,7 @@ export default function App() {
     setIncidentOverrides({});
     setCrews(INITIAL_CREWS);
     clearRoutes();
+    setFieldReports({});
     setDataMode(mode);
     if (mode === 'DEMO') {
       setCurrentStage(1);
@@ -201,6 +212,7 @@ export default function App() {
     if (!day) return;
     setIsPlaying(false);
     clearRoutes();
+    setFieldReports({});
     setCrews(INITIAL_CREWS);
     setSelectedDate(date);
     setCursorMs(peakTime(detectDayIncidents(datasetIndex, day)));
@@ -246,8 +258,8 @@ export default function App() {
   const scoredIncidents = useMemo(() => {
     const positions = assetPositions;
     const activeByRegion = new Map<string, number>();
-    rawIncidents
-      .filter(i => i.status !== 'Restored' && i.status !== 'Closed')
+    closedIncidents
+      .filter(i => !isIncidentClosed(i))
       .forEach(i => activeByRegion.set(i.region, (activeByRegion.get(i.region) ?? 0) + 1));
     const customerReference = Math.max(
       0,
@@ -255,8 +267,8 @@ export default function App() {
         .filter(n => n.type === 'FEEDER' || (n.type === 'SUBSTATION' && !n.voltageLevel.includes('110')))
         .map(n => n.downstreamCustomerCount)
     ) || 3000;
-    return prioritizeIncidents(rawIncidents, { crews, positions, activeByRegion, customerReference }, priorityModel);
-  }, [rawIncidents, crews, nodes, assetPositions, priorityModel]);
+    return prioritizeIncidents(closedIncidents, { crews, positions, activeByRegion, customerReference }, priorityModel);
+  }, [closedIncidents, crews, nodes, assetPositions, priorityModel]);
 
   // ---- Crew routes ----
   const nowMs = dataMode === 'EXCEL' ? cursorMs : demoNow;
@@ -371,9 +383,7 @@ export default function App() {
     if (!openCrewId) return;
     const plan = crewPlans.find(p => p.crewId === openCrewId && !p.isDraft);
     if (!plan) return;
-    plan.stops.forEach(s => {
-      if (!s.restored) updateIncident(s.incidentId, { status: 'Restored', restorationEta: 'ATSTATYTA' });
-    });
+    // Returning the crew does not close anything: each stop is confirmed on its own (route card / fault points)
     const last = plan.stops[plan.stops.length - 1];
     setCrews(prev =>
       prev.map(c =>
@@ -425,7 +435,11 @@ export default function App() {
   // Compute Live Operational KPIs
   const kpis: OperationalKPIs = useMemo(() => {
     const active = rankedIncidents.filter(i => i.status !== 'Restored' && i.status !== 'Closed');
-    const customersWithoutPower = active.reduce((sum, i) => sum + i.affectedCustomers, 0);
+    // Customers are counted as without power until telemetry / work orders show supply is back,
+    // independently of whether the fault ticket is closed
+    const customersWithoutPower = active
+      .filter(i => !i.restoredAt && !i.closure?.primaryTelemetryRestored)
+      .reduce((sum, i) => sum + i.affectedCustomers, 0);
 
     const critSet = new Set<string>();
     active.forEach(i => {
@@ -496,6 +510,7 @@ export default function App() {
       safetyEscalations: active.filter(i => i.priority?.safetyEscalation).length,
       faultedFeeders: active.filter(i => i.assetType === 'FEEDER').length,
       totalFeeders: dataMode === 'EXCEL' && datasetIndex ? datasetIndex.feeders.size : count(n => n.type === 'FEEDER'),
+      awaitingConfirmation: active.filter(i => i.closure && i.closure.open === 0 && i.closure.awaiting > 0).length,
       faultedStations: active.filter(i => i.assetType === 'SUBSTATION' || i.assetType === 'TRANSFORMER').length,
       totalStations:
         dataMode === 'EXCEL' && datasetIndex
@@ -625,8 +640,10 @@ export default function App() {
   };
 
   // 5. Užbaigti atstatymą
+  // "Repair done" confirms the primary point only; the incident closes when all its points are validated
   const handleCompleteRestoration = (incidentId: string) => {
-    updateIncident(incidentId, { status: 'Restored', restorationEta: 'ATSTATYTA' });
+    const crew = crews.find(c => c.assignedIncidentId === incidentId || c.id === rankedIncidents.find(i => i.id === incidentId)?.assignedCrewId);
+    confirmPrimaryFixed(incidentId, crew?.callSign ?? 'Dispečeris');
 
     // Free inspecting / repairing crew
     setCrews(prev =>
@@ -725,6 +742,7 @@ export default function App() {
                   nowMs={nowMs}
                   selectedIncident={selectedIncident}
                   onRemoveStop={toggleDraftStop}
+                  onStopDone={incidentId => confirmPrimaryFixed(incidentId, crew.callSign)}
                   onAddIncident={toggleDraftStop}
                   onOptimize={handleOptimizeDraft}
                   onSend={handleSendRoute}
@@ -816,6 +834,11 @@ export default function App() {
               onAssignToBrigade={handleAssignToBrigade}
               onStartRepair={handleStartRepair}
               onCompleteRestoration={handleCompleteRestoration}
+              onFieldReport={(pointId, status, manualClose) => {
+                const inc = rankedIncidents.find(i => i.faultPoints?.some(p => p.id === pointId));
+                const crew = crews.find(c => c.id === inc?.assignedCrewId);
+                reportField(pointId, status, manualClose ? 'Dispečeris' : crew?.callSign ?? 'Dispečeris', manualClose);
+              }}
               kpis={kpis}
             />
           </div>

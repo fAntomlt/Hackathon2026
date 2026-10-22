@@ -75,7 +75,8 @@ export const MapSidebar: React.FC<{
       <SectionTitle>Būsena</SectionTitle>
       <Row swatch={<span className="w-2.5 h-2.5 rounded-full bg-red-500" />} label="Gedimas (skaitikliai)" />
       <Row swatch={<span className="w-2.5 h-2.5 rounded-full bg-amber-500" />} label="Tikėtinas (kreipiniai)" />
-      <Row swatch={<span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />} label="Atstatyta" />
+      <Row swatch={<span className="w-2.5 h-2.5 rounded-full bg-teal-400" />} label="Įtampa grįžo, laukia patvirt." />
+      <Row swatch={<span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />} label="Uždaryta (patvirtinta)" />
       <Row swatch={<span className="w-3.5 h-3.5 rounded-full border-2 border-orange-400" />} label="P2 prioritetas" />
       <Row swatch={<span className="w-3.5 h-3.5 rounded-full border-2 border-white" />} label="P1 prioritetas" />
     </section>

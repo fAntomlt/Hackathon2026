@@ -1,3 +1,4 @@
+import { FaultPoint, FieldStatus } from './faultClosure';
 import {
   CustomerComplaint,
   GridNode,
@@ -144,6 +145,8 @@ export interface DatasetIndex {
   eventTypes: (TelemetryEventType | null)[]; // by eventNames index
   eventTimes: number[]; // parallel to dataset.events
   complaintTimes: number[]; // parallel to dataset.complaints
+  eventsByTransformer: Map<string, number[]>; // event indices, chronological
+  eventsByMeter: Map<string, number[]>;
   days: DatasetDay[];
 }
 
@@ -228,6 +231,12 @@ export function buildDatasetIndex(dataset: Dataset): DatasetIndex {
   const eventTypes = dataset.eventNames.map(eventTypeForName);
   const eventTimes = dataset.events.map(e => parseLocal(e[0]));
   const complaintTimes = dataset.complaints.map(c => parseLocal(c.registeredAt));
+  const eventsByTransformer = new Map<string, number[]>();
+  const eventsByMeter = new Map<string, number[]>();
+  dataset.events.forEach(([, meterId, trId], i) => {
+    (eventsByTransformer.get(trId) ?? eventsByTransformer.set(trId, []).get(trId)!).push(i);
+    (eventsByMeter.get(meterId) ?? eventsByMeter.set(meterId, []).get(meterId)!).push(i);
+  });
 
   const dayMap = new Map<string, DatasetDay>();
   const dayOf = (iso: string): DatasetDay => {
@@ -264,6 +273,8 @@ export function buildDatasetIndex(dataset: Dataset): DatasetIndex {
     eventTypes,
     eventTimes,
     complaintTimes,
+    eventsByTransformer,
+    eventsByMeter,
     days,
   };
 }
@@ -549,10 +560,146 @@ const VOLTAGE_BY_TYPE: Record<string, string> = {
 };
 const EFFORT_HOURS_BY_TYPE: Record<string, number> = { SUBSTATION: 4, FEEDER: 2.5, TRANSFORMER: 1.5 };
 
+// ---------- Fault points ----------
+
+/** First restoration signal (Power Up / Voltage normal) among `eventLists` after `after`, up to the cursor. */
+function firstRestore(index: DatasetIndex, eventLists: (number[] | undefined)[], after: number, cursor: number): number | null {
+  let best: number | null = null;
+  for (const list of eventLists) {
+    for (const i of list ?? []) {
+      const t = index.eventTimes[i];
+      if (t <= after) continue;
+      if (t > Math.min(cursor, after + RESTORATION_SEARCH) || (best !== null && t >= best)) break;
+      if (isRestoreType(index.eventTypes[index.dataset.events[i][3]])) {
+        best = t;
+        break;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * The points an incident is made of, each with its own telemetry evidence:
+ *  - substation fault: the substation relay (primary), each 10 kV line and each TP that reported the outage
+ *  - feeder fault: the line's relay/breaker (primary) and each TP that reported the outage
+ *  - TP fault: the TP (primary) and each customer meter that reported the outage
+ *  - complaint-only fault: the asset (primary) and one customer point per complaint
+ * Telemetry of a point only counts signals from that point's own meters.
+ */
+function faultPointsFor(
+  index: DatasetIndex,
+  d: DetectedIncident,
+  incidentId: string,
+  complaints: CustomerComplaint[],
+  cursor: number
+): FaultPoint[] {
+  const { events } = index.dataset;
+  const visible = d.eventIdx.filter(i => index.eventTimes[i] <= cursor);
+  const lastOutage = (filter: (i: number) => boolean) => Math.max(...visible.filter(filter).map(i => index.eventTimes[i]));
+  const trEvents = (trIds: Iterable<string>) => [...trIds].map(id => index.eventsByTransformer.get(id));
+  const telemetry = (restoredAt: number | null, hasOutage: boolean) =>
+    restoredAt !== null
+      ? { telemetry: 'RESTORED' as const, telemetryAt: toLocalIso(restoredAt) }
+      : { telemetry: hasOutage ? ('OUTAGE' as const) : ('NO_DATA' as const) };
+  const point = (assetId: string, kind: FaultPoint['kind'], role: FaultPoint['role'], name: string, rest: Partial<FaultPoint>): FaultPoint => ({
+    id: `${incidentId}|${assetId}`,
+    incidentId,
+    assetId,
+    kind,
+    role,
+    name,
+    telemetry: 'NO_DATA',
+    ...rest,
+  });
+
+  if (d.kind === 'COMPLAINTS') {
+    const done = complaints.filter(c => c.completedAt && parseLocal(c.completedAt) <= cursor);
+    const fieldDone = (c: CustomerComplaint): FaultPoint['dataField'] =>
+      c.completedAt && parseLocal(c.completedAt) <= cursor
+        ? { status: 'FIXED' as FieldStatus, at: c.completedAt, source: `Kreipinys ${c.id} įvykdytas` }
+        : undefined;
+    const points: FaultPoint[] = [
+      point(d.assetId, index.transformers.has(d.assetId) ? 'TRANSFORMER' : 'RELAY', 'PRIMARY', assetName(index, d.assetId), {
+        // The work orders being done is field evidence for the asset only once all of them are done
+        dataField:
+          complaints.length && done.length === complaints.length
+            ? { status: 'FIXED', at: done[done.length - 1].completedAt!, source: 'Visi kreipiniai įvykdyti' }
+            : undefined,
+      }),
+    ];
+    for (const c of complaints) {
+      if (points.some(p => p.assetId === `M-${c.meterId}`)) continue;
+      const restoredAt = firstRestore(index, [index.eventsByMeter.get(c.meterId)], index.complaintTimes[index.dataset.complaints.indexOf(c)], cursor);
+      points.push(
+        point(`M-${c.meterId}`, 'CUSTOMER', 'DOWNSTREAM', `Klientas ${c.meterId} (${c.subTopic})`, {
+          ...telemetry(restoredAt, false),
+          dataField: fieldDone(c),
+        })
+      );
+    }
+    return points;
+  }
+
+  const outageTrs = [...new Set(visible.map(i => events[i][2]))];
+  const points: FaultPoint[] = [];
+
+  if (d.assetType === 'SUBSTATION') {
+    const after = lastOutage(() => true);
+    points.push(
+      point(d.assetId, 'RELAY', 'PRIMARY', `${assetName(index, d.assetId)} relė`, telemetry(firstRestore(index, trEvents(transformersUnder(index, d.assetId)), after, cursor), true))
+    );
+    const feederIds = [...new Set(outageTrs.map(t => index.transformers.get(t)!.feederId))];
+    for (const fid of feederIds) {
+      const fAfter = lastOutage(i => index.transformers.get(events[i][2])?.feederId === fid);
+      points.push(point(fid, 'LINE', 'DOWNSTREAM', assetName(index, fid), telemetry(firstRestore(index, trEvents(transformersUnder(index, fid)), fAfter, cursor), true)));
+    }
+  } else if (d.assetType === 'FEEDER') {
+    const after = lastOutage(() => true);
+    points.push(
+      point(d.assetId, 'RELAY', 'PRIMARY', `${assetName(index, d.assetId)} relė / jungtuvas`, telemetry(firstRestore(index, trEvents(transformersUnder(index, d.assetId)), after, cursor), true))
+    );
+  }
+
+  if (d.assetType === 'TRANSFORMER') {
+    const after = lastOutage(() => true);
+    points.push(point(d.assetId, 'TRANSFORMER', 'PRIMARY', assetName(index, d.assetId), telemetry(firstRestore(index, trEvents([d.assetId]), after, cursor), true)));
+    const meters = [...new Set(visible.map(i => events[i][1]))];
+    for (const m of meters) {
+      const mAfter = lastOutage(i => events[i][1] === m);
+      points.push(point(`M-${m}`, 'CUSTOMER', 'DOWNSTREAM', `Klientas ${m}`, telemetry(firstRestore(index, [index.eventsByMeter.get(m)], mAfter, cursor), true)));
+    }
+  } else {
+    for (const trId of outageTrs) {
+      const tAfter = lastOutage(i => events[i][2] === trId);
+      const t = index.transformers.get(trId);
+      points.push(point(trId, 'TRANSFORMER', 'DOWNSTREAM', `${t?.name ?? trId} (${t?.lvFeederName ?? ''})`, telemetry(firstRestore(index, trEvents([trId]), tAfter, cursor), true)));
+    }
+  }
+
+  // Complaints about this outage become customer points of their own
+  for (const c of complaints) {
+    if (points.some(p => p.assetId === `M-${c.meterId}`)) continue;
+    const ci = index.dataset.complaints.indexOf(c);
+    points.push(
+      point(`M-${c.meterId}`, 'CUSTOMER', 'DOWNSTREAM', `Klientas ${c.meterId} (${c.subTopic})`, {
+        ...telemetry(firstRestore(index, [index.eventsByMeter.get(c.meterId)], index.complaintTimes[ci], cursor), false),
+        dataField:
+          c.completedAt && parseLocal(c.completedAt) <= cursor
+            ? { status: 'FIXED', at: c.completedAt, source: `Kreipinys ${c.id} įvykdytas` }
+            : undefined,
+      })
+    );
+  }
+  return points;
+}
+
 function toIncident(index: DatasetIndex, d: DetectedIncident, cursor: number): Incident {
   const { events, complaints: allComplaints } = index.dataset;
   const { tr, feeder, substation, region } = assetContext(index, d.assetId);
-  const restored = d.restoredAt !== null && d.restoredAt <= cursor;
+  // Telemetry restoration (meters) and completed work orders (complaints) end the outage, but neither
+  // closes the incident: closure needs per-point evidence (see faultClosure.ts)
+  const powerBack = d.restoredAt !== null && d.restoredAt <= cursor;
   const visibleEvents = d.eventIdx.filter(i => index.eventTimes[i] <= cursor);
   const complaints = d.complaintIdx.filter(ci => index.complaintTimes[ci] <= cursor).map(ci => allComplaints[ci]);
   const meters = new Set(visibleEvents.map(i => events[i][1]));
@@ -571,7 +718,7 @@ function toIncident(index: DatasetIndex, d: DetectedIncident, cursor: number): I
     threePhase += t.meterTypes['Three-phase'] ?? 0;
     meterTotal += t.meters;
   });
-  const durationMinutes = Math.max(1, Math.round(((restored ? d.restoredAt! : cursor) - d.start) / MINUTE));
+  const durationMinutes = Math.max(1, Math.round(((powerBack ? d.restoredAt! : cursor) - d.start) / MINUTE));
   const hazard = complaints.some(c => HAZARD_SUBTOPICS.has(c.subTopic));
 
   let confidence: number;
@@ -605,10 +752,10 @@ function toIncident(index: DatasetIndex, d: DetectedIncident, cursor: number): I
       ? `${meters.size} skaitikl. / ${transformers.size} TR, ${formatClock(d.start)}–${formatClock(d.lastSignal)}: ` +
         `${counts.POWER_DOWN ?? 0} Power Down, ${counts.VOLTAGE_MISSING ?? 0} Voltage missing.`
       : `Skaitiklių signalų nėra.`;
-  const restorationEvidence = !restored
+  const restorationEvidence = !powerBack
     ? ''
     : d.kind === 'TELEMETRY'
-    ? ` Atstatyta ${formatClock(d.restoredAt!)} (${d.restoreSignals.powerUp + d.restoreSignals.voltageNormal} sign.).`
+    ? ` Įtampa grįžo ${formatClock(d.restoredAt!)} (${d.restoreSignals.powerUp + d.restoreSignals.voltageNormal} sign.).`
     : ` Kreipiniai įvykdyti iki ${formatClock(d.restoredAt!)}.`;
 
   const recommendedAction = hazard
@@ -622,8 +769,9 @@ function toIncident(index: DatasetIndex, d: DetectedIncident, cursor: number): I
   const effort = EFFORT_HOURS_BY_TYPE[d.assetType] ?? 2;
   const etaMinutes = Math.round(effort * 60 - (cursor - d.start) / MINUTE);
 
+  const id = `INC-${d.assetId.replace(/^\w+-/, '')}-${compactStamp(d.start)}`;
   return {
-    id: `INC-${d.assetId.replace(/^\w+-/, '')}-${compactStamp(d.start)}`,
+    id,
     title,
     location,
     region: region?.name ?? '',
@@ -631,7 +779,7 @@ function toIncident(index: DatasetIndex, d: DetectedIncident, cursor: number): I
     assetType: d.assetType,
     voltageLevel: VOLTAGE_BY_TYPE[d.assetType] ?? '10kV',
     severity,
-    status: restored ? 'Restored' : 'Detected',
+    status: 'Detected',
     detectionSource: d.kind,
     affectedCustomers: customers,
     criticalCustomersCount: 0,
@@ -641,8 +789,15 @@ function toIncident(index: DatasetIndex, d: DetectedIncident, cursor: number): I
     confidence,
     priorityScore: 0,
     rank: 0,
-    restorationEta: restored ? 'ATSTATYTA' : etaMinutes > 0 ? `~${etaMinutes} min.` : 'Terminas viršytas',
-    restoredAt: restored ? toLocalIso(d.restoredAt!) : undefined,
+    restorationEta: powerBack
+      ? d.kind === 'TELEMETRY'
+        ? 'Įtampa grįžo'
+        : 'Darbai atlikti'
+      : etaMinutes > 0
+      ? `~${etaMinutes} min.`
+      : 'Terminas viršytas',
+    restoredAt: powerBack ? toLocalIso(d.restoredAt!) : undefined,
+    faultPoints: faultPointsFor(index, d, id, complaints, cursor),
     inferredFailureAsset: name,
     recommendedAction,
     supportingSignalsCount: visibleEvents.length + complaints.length,
@@ -684,8 +839,9 @@ const STATUS_RANK: Record<AssetState, number> = {
   HEALTHY: 0,
   UNKNOWN: 0,
   RESTORED: 1,
-  PROBABLE_OUTAGE: 2,
-  CONFIRMED_OUTAGE: 3,
+  AWAITING_CONFIRMATION: 2,
+  PROBABLE_OUTAGE: 3,
+  CONFIRMED_OUTAGE: 4,
 };
 
 /**
@@ -707,6 +863,8 @@ export function buildGrid(
     const s: AssetState =
       inc.status === 'Restored' || inc.status === 'Closed'
         ? 'RESTORED'
+        : inc.closure?.primaryTelemetryRestored || inc.restoredAt
+        ? 'AWAITING_CONFIRMATION'
         : inc.detectionSource === 'COMPLAINTS'
         ? 'PROBABLE_OUTAGE'
         : 'CONFIRMED_OUTAGE';
@@ -725,6 +883,24 @@ export function buildGrid(
       const feederId = index.transformers.get(trId)!.feederId;
       raise(trId, state.get(feederId) ?? state.get(focusAssetId) ?? 'HEALTHY');
     });
+  }
+
+  // Lines and TPs that are fault points of an open incident show their own point state
+  for (const inc of incidents) {
+    if (inc.status === 'Restored' || inc.status === 'Closed') continue;
+    for (const p of inc.faultPoints ?? []) {
+      if (p.role === 'PRIMARY' || p.kind === 'CUSTOMER' || !p.state) continue;
+      state.set(
+        p.assetId,
+        p.state === 'CLOSED'
+          ? 'RESTORED'
+          : p.state === 'OPEN'
+          ? p.telemetry === 'OUTAGE'
+            ? 'CONFIRMED_OUTAGE'
+            : 'PROBABLE_OUTAGE'
+          : 'AWAITING_CONFIRMATION'
+      );
+    }
   }
 
   const pos = (id: string) => index.positions.get(id) ?? { lat: 55, lng: 24.5 };

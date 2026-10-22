@@ -11,6 +11,7 @@ interface CrewDispatchCardProps {
   nowMs: number;
   selectedIncident: Incident | null; // offered as "add selected"
   onRemoveStop: (incidentId: string) => void;
+  onStopDone: (incidentId: string) => void; // crew confirms the stop's primary point
   onAddIncident: (incidentId: string) => void;
   onOptimize: () => void;
   onSend: () => void;
@@ -28,6 +29,7 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
   nowMs,
   selectedIncident,
   onRemoveStop,
+  onStopDone,
   onAddIncident,
   onOptimize,
   onSend,
@@ -36,7 +38,8 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
   onCancel,
   onClose,
 }) => {
-  const done = !plan.isDraft && plan.stops.length > 0 && nowMs >= plan.finishMs;
+  const done = !plan.isDraft && plan.stops.length > 0 && plan.stops.every(s => s.confirmed);
+  const overdue = !plan.isDraft && !done && nowMs >= plan.finishMs;
   const remaining = plan.finishMs - (plan.isDraft ? plan.startMs : nowMs);
   const canAddSelected =
     plan.isDraft && selectedIncident && !plan.stops.some(s => s.incidentId === selectedIncident.id) && selectedIncident.status !== 'Restored';
@@ -52,7 +55,7 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
           <Truck className="w-4 h-4 text-cyan-400" />
           <div>
             <div className="font-bold text-slate-100">{crew.callSign}</div>
-            <div className="text-[10px] text-slate-500">{plan.isDraft ? 'Naujas maršrutas' : done ? 'Darbai baigti (įvert.)' : 'Maršrutas vykdomas'}</div>
+            <div className="text-[10px] text-slate-500">{plan.isDraft ? 'Naujas maršrutas' : done ? 'Visi objektai patvirtinti' : overdue ? 'Laukia patvirtinimo' : 'Maršrutas vykdomas'}</div>
           </div>
         </div>
         <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-100 rounded hover:bg-slate-800" title="Uždaryti">
@@ -66,7 +69,7 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
         )}
         {plan.stops.map((s, i) => {
           const inc = incidentsById.get(s.incidentId);
-          const stopDone = s.restored || (!plan.isDraft && nowMs >= s.finishMs);
+          const stopDone = s.confirmed;
           return (
             <div key={s.incidentId} className="flex items-start gap-2">
               <span
@@ -85,10 +88,23 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
                 </div>
                 <div className="text-[10px] text-slate-500">
                   {s.restored
-                    ? 'jau atstatyta'
-                    : `kelias ${formatDuration(s.travelMinutes)} · ${formatClockMs(s.arriveMs)}–${formatClockMs(s.finishMs)}`}
+                    ? 'gedimas uždarytas'
+                    : s.confirmed
+                    ? 'brigada patvirtino'
+                    : `kelias ${formatDuration(s.travelMinutes)} · ${formatClockMs(s.arriveMs)}–${formatClockMs(s.finishMs)}${
+                        s.inspectionOnly ? ' · apžiūra' : ''
+                      }`}
                 </div>
               </div>
+              {!plan.isDraft && !s.confirmed && (
+                <button
+                  onClick={() => onStopDone(s.incidentId)}
+                  className="px-1.5 py-0.5 rounded bg-emerald-600/80 hover:bg-emerald-500 text-[10px] text-white shrink-0"
+                  title="Brigada patvirtina pagrindinį tašką (relę / pastotę / TP). Kiti taškai tikrinami atskirai."
+                >
+                  Atlikta
+                </button>
+              )}
               {plan.isDraft && (
                 <button onClick={() => onRemoveStop(s.incidentId)} className="p-0.5 text-slate-500 hover:text-red-400" title="Pašalinti">
                   <X className="w-3 h-3" />
@@ -141,9 +157,9 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
             <button
               onClick={onFinish}
               className="ml-auto px-3 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold flex items-center gap-1"
-              title="Pažymėti visus objektus atstatytais ir grąžinti brigadą"
+              title="Grąžinti brigadą (nepatvirtinti objektai lieka atviri)"
             >
-              <CheckCircle2 className="w-3 h-3" /> Užbaigti
+              <CheckCircle2 className="w-3 h-3" /> Grąžinti
             </button>
             <button onClick={onCancel} className="px-2 py-1 rounded text-slate-400 hover:text-red-300" title="Atšaukti maršrutą">
               Atšaukti

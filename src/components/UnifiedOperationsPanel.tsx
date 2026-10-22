@@ -33,6 +33,8 @@ import { recommendBestCrew } from '../engine/priorityEngine';
 import { PriorityClass, PriorityModelConfig } from '../engine/priorityModel';
 import { PriorityBadge, PriorityDetails, PrioritySummary, PriorityWeightsEditor } from './PriorityModelViews';
 import { InspectionActModal } from './InspectionActModal';
+import { FaultPointsView } from './FaultPointsView';
+import { FieldStatus } from '../engine/faultClosure';
 
 interface UnifiedOperationsPanelProps {
   incidents: Incident[];
@@ -49,6 +51,7 @@ interface UnifiedOperationsPanelProps {
   onAssignToBrigade: (incidentId: string, crewId: string) => void;
   onStartRepair: (incidentId: string) => void;
   onCompleteRestoration: (incidentId: string) => void;
+  onFieldReport: (pointId: string, status: FieldStatus, manualClose?: boolean) => void;
   kpis: OperationalKPIs;
 }
 
@@ -67,6 +70,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
   onAssignToBrigade,
   onStartRepair,
   onCompleteRestoration,
+  onFieldReport,
   kpis,
 }) => {
   const [activeTab, setActiveTab] = useState<'priority' | 'resources' | 'ai'>('priority');
@@ -357,6 +361,8 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                   </div>
                 )}
 
+                <FaultPointsView incident={currentIncident} onReport={onFieldReport} />
+
                 {/* Current Dispatch Status Pill */}
                 <div className="p-2 rounded-lg bg-[#090f1b] border border-slate-800 flex items-center justify-between text-[11px]">
                   <span className="text-slate-400">Etapas:</span>
@@ -529,13 +535,17 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                           <Wrench className="w-3.5 h-3.5" />
                           Pradėti darbus
                         </button>
+                      ) : currentIncident.closure?.primaryFieldConfirmed ? (
+                        <div className="p-2 rounded bg-teal-500/10 border border-teal-500/30 text-teal-200 text-[11px] font-sans">
+                          Pagrindinis taškas sutaisytas. Kiti taškai tikrinami atskirai (žr. „Gedimo taškai“).
+                        </div>
                       ) : (
                         <button
                           onClick={() => onCompleteRestoration(currentIncident.id)}
                           className="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow-md"
                         >
                           <CheckCircle2 className="w-4 h-4" />
-                          Patvirtinti atstatymą
+                          Pagrindinis taškas sutaisytas
                         </button>
                       )}
                     </div>
