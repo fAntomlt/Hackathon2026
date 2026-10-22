@@ -18,7 +18,11 @@ interface CrewDispatchCardProps {
   onEdit: () => void;
   onFinish: () => void;
   onCancel: () => void;
-  onClose: () => void;
+  onClose?: () => void;
+  // Inline block in the crews panel instead of a floating card
+  embedded?: boolean;
+  // Open incidents offered in the "add stop" picker (priority order)
+  candidates?: Incident[];
 }
 
 /** Route of one crew: draft (being built on the map) or dispatched, with per-stop and total ETA. */
@@ -37,7 +41,10 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
   onFinish,
   onCancel,
   onClose,
+  embedded = false,
+  candidates = [],
 }) => {
+  const addable = candidates.filter(i => !plan.stops.some(s => s.incidentId === i.id));
   const done = !plan.isDraft && plan.stops.length > 0 && plan.stops.every(s => s.confirmed);
   const overdue = !plan.isDraft && !done && nowMs >= plan.finishMs;
   const remaining = plan.finishMs - (plan.isDraft ? plan.startMs : nowMs);
@@ -48,7 +55,11 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
     <div
       onMouseDown={e => e.stopPropagation()}
       onWheel={e => e.stopPropagation()}
-      className="absolute top-14 left-3 z-[1000] w-80 max-h-[70%] flex flex-col bg-[#0f172a]/95 backdrop-blur-md border border-cyan-500/40 rounded-xl shadow-2xl text-[11px] font-mono"
+      className={
+        embedded
+          ? `flex flex-col rounded-lg border text-[11px] font-mono ${plan.isDraft ? 'border-cyan-500/40 bg-cyan-500/[0.04]' : 'border-amber-500/30 bg-amber-500/[0.04]'}`
+          : 'absolute top-14 left-3 z-[1000] w-80 max-h-[70%] flex flex-col bg-[#0f172a]/95 backdrop-blur-md border border-cyan-500/40 rounded-xl shadow-2xl text-[11px] font-mono'
+      }
     >
       <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800">
         <div className="flex items-center gap-2">
@@ -58,14 +69,18 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
             <div className="text-[10px] text-slate-500">{plan.isDraft ? 'Naujas maršrutas' : done ? 'Visi objektai patvirtinti' : overdue ? 'Laukia patvirtinimo' : 'Maršrutas vykdomas'}</div>
           </div>
         </div>
-        <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-100 rounded hover:bg-slate-800" title="Uždaryti">
-          <X className="w-3.5 h-3.5" />
-        </button>
+        {onClose && (
+          <button onClick={onClose} className="p-1 text-slate-400 hover:text-slate-100 rounded hover:bg-slate-800" title="Uždaryti">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1.5">
         {plan.stops.length === 0 && (
-          <div className="text-slate-500 font-sans">Spauskite gedimus žemėlapyje – jie bus pridėti į maršrutą.</div>
+          <div className="text-slate-500 font-sans">
+            Pridėkite stoteles iš sąrašo žemiau arba spauskite gedimus žemėlapyje.
+          </div>
         )}
         {plan.stops.map((s, i) => {
           const inc = incidentsById.get(s.incidentId);
@@ -128,6 +143,20 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
       <div className="px-3 pb-3 pt-1 flex flex-wrap gap-1.5">
         {plan.isDraft ? (
           <>
+            {addable.length > 0 && (
+              <select
+                value=""
+                onChange={e => e.target.value && onAddIncident(e.target.value)}
+                className="w-full mb-0.5 bg-[#0f1a2e] border border-[#22324f] rounded px-1.5 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-sky-500/60"
+              >
+                <option value="">+ Pridėti stotelę…</option>
+                {addable.map(i => (
+                  <option key={i.id} value={i.id}>
+                    {i.priority?.priorityClass ?? ''} · {i.title} · {i.affectedCustomers} vart.
+                  </option>
+                ))}
+              </select>
+            )}
             {canAddSelected && (
               <button onClick={() => onAddIncident(selectedIncident!.id)} className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-1">
                 <Plus className="w-3 h-3" /> Pasirinktą

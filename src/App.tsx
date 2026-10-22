@@ -68,6 +68,8 @@ export default function App() {
   crewRoutesRef.current = crewRoutes;
   const [routeDraft, setRouteDraft] = useState<{ crewId: string; incidentIds: string[] } | null>(null);
   const [openCrewId, setOpenCrewId] = useState<string | null>(null);
+  // Asks the right panel to show a crew (set when a crew is clicked on the map)
+  const [focusCrewRequest, setFocusCrewRequest] = useState<{ crewId: string; nonce: number } | null>(null);
   // Clock for route ETAs in demo mode (data mode uses the replay cursor)
   const [demoNow, setDemoNow] = useState(() => Date.now());
   useEffect(() => {
@@ -313,10 +315,18 @@ export default function App() {
     setOpenCrewId(null);
   }
 
+  // Start building a route for a crew (its block in the crews panel switches to draft mode)
+  const startRouteDraft = (crewId: string) => {
+    setOpenCrewId(crewId);
+    setRouteDraft({ crewId, incidentIds: crewRoutes[crewId]?.incidentIds ?? [] });
+  };
+
+  // Clicking a crew on the map opens it in the crews panel: its route, or a new draft
   const handleCrewClick = (crewId: string) => {
     setOpenCrewId(crewId);
-    // A crew already on a route opens its route; otherwise start building a new one
     setRouteDraft(crewRoutes[crewId] ? null : { crewId, incidentIds: [] });
+    setIsSidebarOpen(true);
+    setFocusCrewRequest({ crewId, nonce: Date.now() });
   };
 
   const toggleDraftStop = (incidentId: string) => {
@@ -348,7 +358,7 @@ export default function App() {
     setCrews(prev =>
       prev.map(c =>
         c.id === crew.id
-          ? { ...c, status: 'EN_ROUTE', assignedIncidentId: plan.stops[0].incidentId, currentLocation: `Maršrutas: ${plan.stops.length} obj.` }
+          ? { ...c, status: 'EN_ROUTE', assignedIncidentId: plan.stops[0].incidentId }
           : c
       )
     );
@@ -358,14 +368,15 @@ export default function App() {
     setRouteDraft(null);
   };
 
-  const handleCancelRoute = () => {
-    if (routeDraft) {
-      // Cancelling an edit keeps the dispatched route; cancelling a new draft closes the card
-      if (!crewRoutes[routeDraft.crewId]) setOpenCrewId(null);
+  const handleCancelRoute = (crewId: string) => {
+    if (routeDraft?.crewId === crewId) {
+      // Cancelling an edit keeps the dispatched route; cancelling a new draft just drops it
+      if (!crewRoutes[crewId]) setOpenCrewId(null);
       setRouteDraft(null);
       return;
     }
-    if (!openCrewId || !crewRoutes[openCrewId]) return;
+    const openCrewId = crewId;
+    if (!crewRoutes[openCrewId]) return;
     const route = crewRoutes[openCrewId];
     route.incidentIds.forEach(id => {
       const inc = scoredById.get(id);
@@ -379,8 +390,7 @@ export default function App() {
     setOpenCrewId(null);
   };
 
-  const handleFinishRoute = () => {
-    if (!openCrewId) return;
+  const handleFinishRoute = (openCrewId: string) => {
     const plan = crewPlans.find(p => p.crewId === openCrewId && !p.isDraft);
     if (!plan) return;
     // Returning the crew does not close anything: each stop is confirmed on its own (route card / fault points)
@@ -651,6 +661,44 @@ export default function App() {
     );
   };
 
+  // Route block of a crew in the crews panel: dispatched route, draft being built, or a start button
+  const routeCandidates = rankedIncidents.filter(i => !isIncidentClosed(i));
+  const incidentsById = new Map(rankedIncidents.map(i => [i.id, i]));
+  const renderCrewRoute = (crewId: string): React.ReactNode => {
+    const crew = crews.find(c => c.id === crewId);
+    if (!crew) return null;
+    const plan = crewPlans.find(p => p.crewId === crewId && (routeDraft?.crewId === crewId ? p.isDraft : !p.isDraft));
+    if (!plan) {
+      return (
+        <button
+          onClick={() => startRouteDraft(crewId)}
+          className="w-full py-1.5 rounded-md border border-dashed border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/10 text-[11px] font-sans"
+        >
+          + Sudaryti maršrutą
+        </button>
+      );
+    }
+    return (
+      <CrewDispatchCard
+        embedded
+        crew={crew}
+        plan={plan}
+        incidentsById={incidentsById}
+        candidates={routeCandidates}
+        nowMs={nowMs}
+        selectedIncident={selectedIncident}
+        onRemoveStop={toggleDraftStop}
+        onStopDone={incidentId => confirmPrimaryFixed(incidentId, crew.callSign)}
+        onAddIncident={toggleDraftStop}
+        onOptimize={handleOptimizeDraft}
+        onSend={handleSendRoute}
+        onEdit={() => startRouteDraft(crewId)}
+        onFinish={() => handleFinishRoute(crewId)}
+        onCancel={() => handleCancelRoute(crewId)}
+      />
+    );
+  };
+
   // Handler: Apply Imported Data
   const handleApplyImportedData = (importedNodes: GridNode[], importedLinks: TopologyLink[]) => {
     setNodes(importedNodes);
@@ -727,35 +775,6 @@ export default function App() {
             layers={mapLayers}
             resetViewKey={dataMode}
           />
-
-          {/* Crew route card (build / dispatched) */}
-          {openCrewId &&
-            (() => {
-              const crew = crews.find(c => c.id === openCrewId);
-              const plan = crewPlans.find(p => p.crewId === openCrewId && (routeDraft ? p.isDraft : !p.isDraft));
-              if (!crew || !plan) return null;
-              return (
-                <CrewDispatchCard
-                  crew={crew}
-                  plan={plan}
-                  incidentsById={new Map(rankedIncidents.map(i => [i.id, i]))}
-                  nowMs={nowMs}
-                  selectedIncident={selectedIncident}
-                  onRemoveStop={toggleDraftStop}
-                  onStopDone={incidentId => confirmPrimaryFixed(incidentId, crew.callSign)}
-                  onAddIncident={toggleDraftStop}
-                  onOptimize={handleOptimizeDraft}
-                  onSend={handleSendRoute}
-                  onEdit={() => setRouteDraft({ crewId: crew.id, incidentIds: crewRoutes[crew.id]?.incidentIds ?? [] })}
-                  onFinish={handleFinishRoute}
-                  onCancel={handleCancelRoute}
-                  onClose={() => {
-                    setOpenCrewId(null);
-                    setRouteDraft(null);
-                  }}
-                />
-              );
-            })()}
 
           {/* Toggle Button to Collapse/Expand Right Panel */}
           <button
@@ -834,6 +853,8 @@ export default function App() {
               onAssignToBrigade={handleAssignToBrigade}
               onStartRepair={handleStartRepair}
               onCompleteRestoration={handleCompleteRestoration}
+              renderCrewRoute={renderCrewRoute}
+              focusCrewRequest={focusCrewRequest}
               onFieldReport={(pointId, status, manualClose) => {
                 const inc = rankedIncidents.find(i => i.faultPoints?.some(p => p.id === pointId));
                 const crew = crews.find(c => c.id === inc?.assignedCrewId);

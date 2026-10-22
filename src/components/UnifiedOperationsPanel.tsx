@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Incident,
   Crew,
@@ -52,6 +52,10 @@ interface UnifiedOperationsPanelProps {
   onStartRepair: (incidentId: string) => void;
   onCompleteRestoration: (incidentId: string) => void;
   onFieldReport: (pointId: string, status: FieldStatus, manualClose?: boolean) => void;
+  // Route block shown in each crew's card (build / dispatched route)
+  renderCrewRoute?: (crewId: string) => React.ReactNode;
+  // Switches to the crews tab and scrolls to this crew (crew clicked on the map)
+  focusCrewRequest?: { crewId: string; nonce: number } | null;
   kpis: OperationalKPIs;
 }
 
@@ -71,10 +75,23 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
   onStartRepair,
   onCompleteRestoration,
   onFieldReport,
+  renderCrewRoute,
+  focusCrewRequest,
   kpis,
 }) => {
   const [activeTab, setActiveTab] = useState<'priority' | 'resources' | 'ai'>('priority');
   const [classFilter, setClassFilter] = useState<PriorityClass | null>(null);
+
+  useEffect(() => {
+    if (!focusCrewRequest) return;
+    setActiveTab('resources');
+    setResourceSubTab('crews');
+    setCrewFilter('ALL');
+    // Wait for the tab to render before scrolling
+    requestAnimationFrame(() =>
+      document.getElementById(`crew-card-${focusCrewRequest.crewId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    );
+  }, [focusCrewRequest]);
   const [resourceSubTab, setResourceSubTab] = useState<'crews' | 'contractors'>('crews');
   const [crewFilter, setCrewFilter] = useState<'ALL' | 'AVAILABLE' | 'BUSY'>('ALL');
   const [expandedCrewId, setExpandedCrewId] = useState<string | null>(null);
@@ -649,7 +666,13 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                 const isExpanded = expandedCrewId === crew.id;
 
                 return (
-                  <div key={crew.id} className="p-3 rounded-xl bg-[#111a2e] border border-slate-800/80 space-y-2">
+                  <div
+                    key={crew.id}
+                    id={`crew-card-${crew.id}`}
+                    className={`p-3 rounded-xl bg-[#111a2e] border space-y-2 scroll-mt-3 ${
+                      focusCrewRequest?.crewId === crew.id ? 'border-cyan-500/50' : 'border-slate-800/80'
+                    }`}
+                  >
                     <div className="flex items-start justify-between">
                       <div>
                         <div className="flex items-center gap-2">
@@ -675,6 +698,9 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                         <span className="flex items-center gap-1"><Phone className="w-3 h-3 text-amber-400" /> {crew.phone}</span>
                       </div>
                     </div>
+
+                    {/* Route: dispatched stops with ETAs, or building a new one */}
+                    {renderCrewRoute?.(crew.id)}
 
                     {/* Direct Dispatch Button for this crew */}
                     {isAvailable && currentIncident && currentIncident.status !== 'Restored' && (
