@@ -1,5 +1,6 @@
 import { FaultPoint, FieldStatus } from './faultClosure';
 import {
+  CriticalFacility,
   CustomerComplaint,
   GridNode,
   Incident,
@@ -34,8 +35,19 @@ export interface DatasetTransformer {
 // [local ISO timestamp, meterId, transformerId, index into eventNames]
 export type DatasetEvent = [string, string, string, number];
 
+// Critical customer (hospital, water supply, …) supplied from a transformer
+export interface DatasetCriticalFacility {
+  id: string;
+  name: string;
+  type: CriticalFacility['type'];
+  importanceLevel: 1 | 2 | 3;
+  transformerId: string;
+  backupGeneratorHours?: number;
+}
+
 export interface Dataset {
   version: number;
+  criticalFacilities?: DatasetCriticalFacility[];
   generatedAt: string;
   sources: { events: string; complaints: string };
   regions: DatasetRegion[];
@@ -147,6 +159,9 @@ export interface DatasetIndex {
   complaintTimes: number[]; // parallel to dataset.complaints
   eventsByTransformer: Map<string, number[]>; // event indices, chronological
   eventsByMeter: Map<string, number[]>;
+  facilitiesByTransformer: Map<string, DatasetCriticalFacility[]>;
+  // 110 kV connections between the regional substations (schematic, see buildBackbone)
+  backbone: [string, string][];
   days: DatasetDay[];
 }
 
@@ -186,6 +201,62 @@ function ring(
   });
 }
 
+const FEEDER_START = 0.008; // breaker distance from the substation (degrees of latitude)
+const FEEDER_STEP = 0.0045; // spacing of transformers along the feeder
+
+// Places a feeder breaker and its transformers along a slightly zig-zagging radial line.
+function feederLine(
+  origin: { lat: number; lng: number },
+  angle: number,
+  feederId: string,
+  transformerIds: string[],
+  out: Map<string, { lat: number; lng: number }>
+): void {
+  const lngScale = 1 / Math.cos((origin.lat * Math.PI) / 180);
+  const at = (dist: number, side: number) => ({
+    lat: origin.lat + Math.sin(angle) * dist + Math.cos(angle) * side,
+    lng: origin.lng + (Math.cos(angle) * dist - Math.sin(angle) * side) * lngScale,
+  });
+  out.set(feederId, at(FEEDER_START, 0));
+  transformerIds.forEach((id, k) => {
+    const wobble = (Math.sin(hashAngle(id)) * 0.6 + (k % 2 ? 0.5 : -0.5)) * 0.0016;
+    out.set(id, at(FEEDER_START + (k + 1) * FEEDER_STEP, wobble));
+  });
+}
+
+/**
+ * Schematic 110 kV network between the regional substations: a minimum spanning tree over their
+ * positions plus the shortest extra links that close loops (a meshed transmission grid).
+ */
+function buildBackbone(regions: DatasetRegion[], extraLinks = 4): [string, string][] {
+  const dist = (a: DatasetRegion, b: DatasetRegion) =>
+    Math.hypot(a.lat - b.lat, (a.lng - b.lng) * Math.cos((a.lat * Math.PI) / 180));
+  const inTree = new Set<string>(regions.length ? [regions[0].id] : []);
+  const edges: [string, string][] = [];
+  while (inTree.size < regions.length) {
+    let best: [DatasetRegion, DatasetRegion] | null = null;
+    for (const a of regions) {
+      if (!inTree.has(a.id)) continue;
+      for (const b of regions) {
+        if (inTree.has(b.id)) continue;
+        if (!best || dist(a, b) < dist(best[0], best[1])) best = [a, b];
+      }
+    }
+    if (!best) break;
+    inTree.add(best[1].id);
+    edges.push([best[0].id, best[1].id]);
+  }
+  const key = (a: string, b: string) => [a, b].sort().join('|');
+  const existing = new Set(edges.map(([a, b]) => key(a, b)));
+  const candidates: [DatasetRegion, DatasetRegion][] = [];
+  regions.forEach((a, i) => regions.slice(i + 1).forEach(b => existing.has(key(a.id, b.id)) || candidates.push([a, b])));
+  candidates
+    .sort((x, y) => dist(x[0], x[1]) - dist(y[0], y[1]))
+    .slice(0, extraLinks)
+    .forEach(([a, b]) => edges.push([a.id, b.id]));
+  return edges;
+}
+
 export function buildDatasetIndex(dataset: Dataset): DatasetIndex {
   const regions = new Map(dataset.regions.map(r => [r.id, r]));
   const substations = new Map(dataset.substations.map(s => [s.id, s]));
@@ -210,8 +281,9 @@ export function buildDatasetIndex(dataset: Dataset): DatasetIndex {
     totalMeters += t.meters;
   }
 
-  // Schematic positions: substations ringed around the region centre, feeders around their
-  // substation, transformers around their feeder (the source data has no coordinates).
+  // Schematic positions (the source data has no coordinates): substations ringed around the region
+  // centre; each 10 kV feeder leaves its substation as a radial line pointing away from the region
+  // centre, with its transformers placed along it in order.
   const positions = new Map<string, { lat: number; lng: number }>();
   for (const region of dataset.regions) {
     positions.set(region.id, { lat: region.lat, lng: region.lng });
@@ -219,12 +291,13 @@ export function buildDatasetIndex(dataset: Dataset): DatasetIndex {
     ring(region, subs.map(s => s.id), 0.07, region.id, positions);
     for (const sub of subs) {
       const subPos = positions.get(sub.id)!;
+      const outward = Math.atan2(subPos.lat - region.lat, (subPos.lng - region.lng) * Math.cos((region.lat * Math.PI) / 180));
       const subFeeders = feedersBySubstation.get(sub.id) ?? [];
-      ring(subPos, subFeeders.map(f => f.id), 0.022, sub.id, positions);
-      for (const feeder of subFeeders) {
+      subFeeders.forEach((feeder, fi) => {
+        const spread = subFeeders.length > 1 ? ((fi / (subFeeders.length - 1)) - 0.5) * (Math.PI * 0.8) : 0;
         const trs = transformersByFeeder.get(feeder.id) ?? [];
-        ring(positions.get(feeder.id)!, trs.map(t => t.id), 0.008, feeder.id, positions);
-      }
+        feederLine(subPos, outward + spread, feeder.id, trs.map(t => t.id), positions);
+      });
     }
   }
 
@@ -275,6 +348,8 @@ export function buildDatasetIndex(dataset: Dataset): DatasetIndex {
     complaintTimes,
     eventsByTransformer,
     eventsByMeter,
+    backbone: buildBackbone(dataset.regions),
+    facilitiesByTransformer: groupBy(dataset.criticalFacilities ?? [], f => f.transformerId),
     days,
   };
 }
@@ -553,6 +628,15 @@ function assetContext(index: DatasetIndex, assetId: string) {
   return { tr, feeder, substation, region };
 }
 
+const FACILITY_TYPE_LABEL: Record<CriticalFacility['type'], string> = {
+  HOSPITAL: 'Ligoninė',
+  WATER_SUPPLY: 'Vandens tiekimas',
+  FIRE_RESCUE: 'Priešgaisrinė gelbėjimo tarnyba',
+  ELDERLY_CARE: 'Slaugos įstaiga',
+  DIALYSIS: 'Dializės centras',
+  EMERGENCY_DISPATCH: 'Greitoji medicinos pagalba',
+};
+
 const VOLTAGE_BY_TYPE: Record<string, string> = {
   SUBSTATION: '10kV',
   FEEDER: '10kV',
@@ -770,6 +854,18 @@ function toIncident(index: DatasetIndex, d: DetectedIncident, cursor: number): I
   const etaMinutes = Math.round(effort * 60 - (cursor - d.start) / MINUTE);
 
   const id = `INC-${d.assetId.replace(/^\w+-/, '')}-${compactStamp(d.start)}`;
+  // Critical customers fed from any transformer under the faulted asset
+  const facilities: CriticalFacility[] = [...transformersUnder(index, d.assetId)].flatMap(trId =>
+    (index.facilitiesByTransformer.get(trId) ?? []).map(f => ({
+      id: f.id,
+      name: f.name,
+      type: f.type,
+      importanceLevel: f.importanceLevel,
+      backupGeneratorHours: f.backupGeneratorHours,
+      consumerCategory: f.importanceLevel === 1 ? ('I KATEGORIJA' as const) : ('II KATEGORIJA' as const),
+      currentPowerSource: f.backupGeneratorHours ? ('DIESEL_GENERATOR' as const) : ('DE_ENERGIZED' as const),
+    }))
+  );
   return {
     id,
     title,
@@ -782,8 +878,17 @@ function toIncident(index: DatasetIndex, d: DetectedIncident, cursor: number): I
     status: 'Detected',
     detectionSource: d.kind,
     affectedCustomers: customers,
-    criticalCustomersCount: 0,
-    criticalFacilities: [],
+    criticalCustomersCount: facilities.length,
+    criticalFacilities: facilities,
+    affectedFacilitiesDetail: facilities.map(f => ({
+      name: f.name,
+      type: FACILITY_TYPE_LABEL[f.type],
+      category: f.importanceLevel === 1 ? 'I KATEGORIJA (Gyvybiškai svarbi)' : f.importanceLevel === 2 ? 'II KATEGORIJA' : 'III KATEGORIJA',
+      status: powerBack ? 'Maitinimas grįžo' : f.currentPowerSource === 'DIESEL_GENERATOR' ? 'Dyzelinis generatorius' : 'Be įtampos',
+      backupTimeLeft: !powerBack && f.backupGeneratorHours
+        ? `Liko ${Math.max(0, f.backupGeneratorHours - durationMinutes / 60).toFixed(1)} val. kuro`
+        : undefined,
+    })),
     firstDetectedTime: `${toLocalIso(d.start).slice(0, 10)} ${formatClock(d.start)}`,
     durationMinutes,
     confidence,
@@ -845,19 +950,14 @@ const STATUS_RANK: Record<AssetState, number> = {
 };
 
 /**
- * Map nodes: all regions, substations and feeders, plus transformers that are themselves the
- * incident asset (rendering all ~3,300 transformers would swamp the SVG map).
+ * The whole network for the map: 110 kV backbone, regional stations, 10 kV substations, feeders
+ * and every transformer, with states from the incidents (the map decides what to draw per zoom).
  */
-export function buildGrid(
-  index: DatasetIndex,
-  incidents: Incident[],
-  focusAssetId?: string
-): { nodes: GridNode[]; links: TopologyLink[] } {
+export function buildGrid(index: DatasetIndex, incidents: Incident[]): { nodes: GridNode[]; links: TopologyLink[] } {
   const state = new Map<string, AssetState>();
   const raise = (id: string, s: AssetState) => {
     if (STATUS_RANK[s] > STATUS_RANK[state.get(id) ?? 'HEALTHY']) state.set(id, s);
   };
-  const shownTransformers = new Set<string>();
 
   for (const inc of incidents) {
     const s: AssetState =
@@ -869,21 +969,13 @@ export function buildGrid(
         ? 'PROBABLE_OUTAGE'
         : 'CONFIRMED_OUTAGE';
     raise(inc.assetId, s);
-    if (index.transformers.has(inc.assetId)) {
-      shownTransformers.add(inc.assetId);
-    } else if (index.substations.has(inc.assetId)) {
+    if (index.substations.has(inc.assetId)) {
       (index.feedersBySubstation.get(inc.assetId) ?? []).forEach(f => raise(f.id, s));
     }
+    // Everything downstream of a feeder/substation fault is shown affected (fault points refine it below)
+    if (!index.transformers.has(inc.assetId)) transformersUnder(index, inc.assetId).forEach(id => raise(id, s));
   }
 
-  // The focused (selected) feeder/substation also shows its transformers, so zooming in reveals the affected area
-  if (focusAssetId && !index.transformers.has(focusAssetId)) {
-    transformersUnder(index, focusAssetId).forEach(trId => {
-      shownTransformers.add(trId);
-      const feederId = index.transformers.get(trId)!.feederId;
-      raise(trId, state.get(feederId) ?? state.get(focusAssetId) ?? 'HEALTHY');
-    });
-  }
 
   // Lines and TPs that are fault points of an open incident show their own point state
   for (const inc of incidents) {
@@ -925,7 +1017,13 @@ export function buildGrid(
     meterCount: index.meterCount.get(id) ?? 0,
     status: state.get(id) ?? 'HEALTHY',
     confidence: 1,
+    criticalFacility: facilityOf(id),
   });
+  // A transformer feeding a critical customer is drawn as that facility on the map
+  function facilityOf(id: string): CriticalFacility | undefined {
+    const f = index.facilitiesByTransformer.get(id)?.[0];
+    return f && { id: f.id, name: f.name, type: f.type, importanceLevel: f.importanceLevel, backupGeneratorHours: f.backupGeneratorHours };
+  }
   const link = (sourceId: string, targetId: string, lineType: TopologyLink['lineType']) =>
     links.push({
       id: `L-${sourceId}-${targetId}`,
@@ -936,18 +1034,28 @@ export function buildGrid(
       status: state.get(targetId) ?? 'HEALTHY',
     });
 
+  // 110 kV backbone between regional substations
+  for (const [a, b] of index.backbone) link(a, b, 'OVERHEAD_110KV');
+
+  // All network objects (the map hides healthy small ones until zoomed in). Line types:
+  // 110/10 kV station → 10 kV substation = 10 kV trunk (UNDERGROUND_10KV), feeder = chain of
+  // overhead 10 kV spans from the breaker through its transformers (OVERHEAD_10KV)
   for (const region of index.dataset.regions) {
     nodes.push(node(region.id, `${region.name} TP 110 kV`, 'SUBSTATION', '110kV/10kV', region.name));
     for (const sub of index.substationsByRegion.get(region.id) ?? []) {
       nodes.push(node(sub.id, `Pastotė ${sub.name}`, 'SUBSTATION', '10kV', region.name, region.id));
-      link(region.id, sub.id, 'OVERHEAD_10KV');
+      link(region.id, sub.id, 'UNDERGROUND_10KV');
       for (const feeder of index.feedersBySubstation.get(sub.id) ?? []) {
         nodes.push(node(feeder.id, feeder.name, 'FEEDER', '10kV', region.name, sub.id));
         link(sub.id, feeder.id, 'OVERHEAD_10KV');
+        let previous = feeder.id;
         for (const t of index.transformersByFeeder.get(feeder.id) ?? []) {
-          if (!shownTransformers.has(t.id)) continue;
-          nodes.push(node(t.id, `${t.name} (${t.lvFeederName})`, 'TRANSFORMER', '10/0.4kV', region.name, feeder.id));
-          link(feeder.id, t.id, 'LOW_VOLTAGE_04KV');
+          const facility = index.facilitiesByTransformer.get(t.id)?.[0];
+          nodes.push(
+            node(t.id, facility ? `${facility.name} · ${t.name}` : `${t.name} (${t.lvFeederName})`, 'TRANSFORMER', '10/0.4kV', region.name, feeder.id)
+          );
+          link(previous, t.id, 'OVERHEAD_10KV');
+          previous = t.id;
         }
       }
     }

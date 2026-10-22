@@ -5,6 +5,7 @@ export interface MapLayers {
   grid: boolean; // healthy network objects and lines (faults are always drawn)
   faultZones: boolean; // municipalities shaded by active incidents
   crews: boolean; // crews and their routes
+  complaints: boolean; // customer complaints of the day
   storm: boolean; // storm cells over the busiest regions
   labels: boolean;
   basemap: boolean; // online street basemap
@@ -14,6 +15,7 @@ export const DEFAULT_MAP_LAYERS: MapLayers = {
   grid: true,
   faultZones: true,
   crews: true,
+  complaints: true,
   storm: true,
   labels: true,
   basemap: true,
@@ -23,6 +25,7 @@ const LAYER_LABELS: { key: keyof MapLayers; label: string; hint?: string }[] = [
   { key: 'grid', label: 'Elektros tinklas' },
   { key: 'faultZones', label: 'Gedimų zonos' },
   { key: 'crews', label: 'Brigados ir maršrutai' },
+  { key: 'complaints', label: 'Klientų kreipiniai' },
   { key: 'storm', label: 'Audros židiniai' },
   { key: 'labels', label: 'Pavadinimai' },
   { key: 'basemap', label: 'Gatvių žemėlapis', hint: 'reikia interneto' },
@@ -43,7 +46,9 @@ export const MapSidebar: React.FC<{
   layers: MapLayers;
   onChange: (layers: MapLayers) => void;
   schematicNote?: string;
-}> = ({ layers, onChange, schematicNote }) => (
+  // Data mode: synthetic crews/complaints for demonstration
+  synthetic?: { enabled: boolean; onChange: (enabled: boolean) => void };
+}> = ({ layers, onChange, schematicNote, synthetic }) => (
   <aside className="w-52 shrink-0 h-full overflow-y-auto bg-[#0b1322] border-r border-[#1a2740] px-3.5 py-3.5 space-y-5 select-none">
     <section>
       <SectionTitle>Žemėlapio sluoksniai</SectionTitle>
@@ -66,9 +71,19 @@ export const MapSidebar: React.FC<{
       <SectionTitle>Tinklo elementai</SectionTitle>
       <Row swatch={<span className="w-3.5 h-3.5 rounded-full border-[2.5px] border-sky-400 bg-[#0f172a]" />} label="Pastotė 110 kV" />
       <Row swatch={<span className="w-3 h-3 rounded-full border-2 border-sky-400 bg-[#0f172a]" />} label="Pastotė 10 kV" />
-      <Row swatch={<span className="w-2.5 h-2.5 rounded-full bg-sky-400" />} label="10 kV linija (fideris)" />
+      <Row swatch={<span className="w-2.5 h-2.5 rounded-full bg-sky-400" />} label="Linijos jungtuvas" />
       <Row swatch={<span className="w-2 h-2 rounded-full bg-sky-400" />} label="Transformatorius (TP)" />
-      <Row swatch={<span className="w-5 h-px bg-sky-400/70" />} label="Tinklo jungtis" />
+      <Row swatch={<span className="w-3 h-3 rounded-full border-2 border-rose-500 bg-sky-400" />} label="Kritinis objektas (ligoninė, vanduo…)" />
+      <Row swatch={<span className="w-6 h-[3px] rounded bg-blue-400" />} label="110 kV magistralė" />
+      <Row swatch={<span className="w-6 h-[2px] rounded bg-sky-400/70" />} label="10 kV magistralė" />
+      <Row swatch={<span className="w-6 h-px bg-sky-500/60" />} label="10 kV linija per TP" />
+      <Row swatch={<span className="w-6 h-[2px] rounded bg-red-500" />} label="Pažeista atkarpa" />
+    </section>
+
+    <section>
+      <SectionTitle>Klientų kreipiniai</SectionTitle>
+      <Row swatch={<span className="w-2 h-2 rounded-full bg-amber-400" />} label="Atviras kreipinys" />
+      <Row swatch={<span className="w-2 h-2 rounded-full bg-slate-500" />} label="Įvykdytas" />
     </section>
 
     <section>
@@ -98,6 +113,20 @@ export const MapSidebar: React.FC<{
       <Row swatch={<span className="w-5 border-t-2 border-dashed border-cyan-400" />} label="Planuojamas maršrutas" />
       <Row swatch={<span className="w-5 border-t-2 border-amber-400" />} label="Išsiųstas maršrutas" />
     </section>
+
+    {synthetic && (
+      <section className="border-t border-[#1a2740] pt-3">
+        <label className="flex items-start gap-2.5 text-[12px] text-slate-300 cursor-pointer">
+          <input type="checkbox" checked={synthetic.enabled} onChange={e => synthetic.onChange(e.target.checked)} className="storm-checkbox mt-0.5" />
+          <span>
+            Sintetiniai papildymai
+            <span className="block text-[10px] text-slate-500 leading-snug">
+              Brigados kiekviename regione ir papildomi kreipiniai (SYN-) demonstracijai
+            </span>
+          </span>
+        </label>
+      </section>
+    )}
 
     {schematicNote && <p className="text-[10px] leading-snug text-slate-500 border-t border-[#1a2740] pt-3">{schematicNote}</p>}
   </aside>

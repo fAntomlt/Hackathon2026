@@ -195,6 +195,8 @@ export interface Crew {
   callSign: string;
   leader: string;
   membersCount: number;
+  // Every crew is two drivers (both drive and work on site)
+  members: { name: string; role: string }[];
   currentLocation: string;
   lat: number;
   lng: number;

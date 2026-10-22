@@ -43,6 +43,14 @@ import { DatasetTimeline } from './components/DatasetTimeline';
 import { KpiBar } from './components/KpiBar';
 import { LithuaniaMap, MapFocusRequest } from './components/LithuaniaMap';
 import { CrewDispatchCard } from './components/CrewDispatchCard';
+import {
+  isSyntheticComplaint,
+  syntheticCrews,
+  withSyntheticComplaints,
+  withSyntheticCriticalFacilities,
+  withSyntheticNetwork,
+} from './engine/syntheticData';
+import { MapComplaintPoint } from './components/LithuaniaMap';
 import { FieldReport, FieldStatus, applyClosure, isIncidentClosed } from './engine/faultClosure';
 import { CrewPlan, formatClockMs, formatDuration, optimizeOrder, planRoute } from './engine/crewRouting';
 import { UnifiedOperationsPanel } from './components/UnifiedOperationsPanel';
@@ -55,7 +63,23 @@ import { Contractor } from './types/grid';
 export default function App() {
   // Data source: imported Excel dataset (default when it loads) or the scripted demo
   const [dataMode, setDataMode] = useState<DataMode>('DEMO');
-  const [datasetIndex, setDatasetIndex] = useState<DatasetIndex | null>(null);
+  const [rawDataset, setRawDataset] = useState<Dataset | null>(null);
+  // Synthetic additions for demonstration (more crews and complaints), switchable in the sidebar
+  const [useSynthetic, setUseSynthetic] = useState(true);
+  const datasetIndex = useMemo<DatasetIndex | null>(
+    () =>
+      rawDataset
+        ? buildDatasetIndex(
+            useSynthetic
+              ? withSyntheticCriticalFacilities(withSyntheticNetwork(withSyntheticComplaints(rawDataset)))
+              : rawDataset
+          )
+        : null,
+    [rawDataset, useSynthetic]
+  );
+  // Crews in data mode: the five base crews, plus one or two per region when synthetic data is on
+  const dataModeCrews = (dataset: Dataset | null = rawDataset, synthetic = useSynthetic): Crew[] =>
+    synthetic && dataset ? [...INITIAL_CREWS, ...syntheticCrews(dataset)] : INITIAL_CREWS;
   const [datasetError, setDatasetError] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [cursorMs, setCursorMs] = useState<number>(0);
@@ -121,14 +145,14 @@ export default function App() {
       })
       .then(dataset => {
         const index = buildDatasetIndex(dataset);
-        setDatasetIndex(index);
+        setRawDataset(dataset);
         // Start on the day with the most outage signals (the storm), at its busiest moment
         const busiest = [...index.days].sort((a, b) => b.outageSignals - a.outageSignals)[0];
         if (busiest) {
           setSelectedDate(busiest.date);
           setCursorMs(peakTime(detectDayIncidents(index, busiest)));
         }
-        setCrews(INITIAL_CREWS);
+        setCrews(dataModeCrews(dataset));
         setDataMode('EXCEL');
       })
       .catch(err => {
@@ -164,8 +188,6 @@ export default function App() {
     });
   }, [dataMode, datasetIndex, dayIncidents, cursorMs, incidentOverrides]);
 
-  // Data mode map: rebuilt when incidents change; the selected incident's area also shows its transformers
-  const focusedIncidentAssetId = selectedIncident?.assetId;
 
   // Fault closure rules: an incident is closed only when each of its fault points is
   const closedIncidents = useMemo(() => rawIncidents.map(i => applyClosure(i, fieldReports)), [rawIncidents, fieldReports]);
@@ -188,17 +210,17 @@ export default function App() {
   };
   useEffect(() => {
     if (dataMode !== 'EXCEL' || !datasetIndex) return;
-    const grid = buildGrid(datasetIndex, closedIncidents, focusedIncidentAssetId);
+    const grid = buildGrid(datasetIndex, closedIncidents);
     setNodes(grid.nodes);
     setLinks(grid.links);
-  }, [dataMode, datasetIndex, closedIncidents, focusedIncidentAssetId]);
+  }, [dataMode, datasetIndex, closedIncidents]);
 
   const handleDataModeChange = (mode: DataMode) => {
     if (mode === dataMode) return;
     setIsPlaying(false);
     setSelectedAsset(null);
     setIncidentOverrides({});
-    setCrews(INITIAL_CREWS);
+    setCrews(dataModeCrews());
     clearRoutes();
     setFieldReports({});
     setDataMode(mode);
@@ -215,7 +237,7 @@ export default function App() {
     setIsPlaying(false);
     clearRoutes();
     setFieldReports({});
-    setCrews(INITIAL_CREWS);
+    setCrews(dataModeCrews());
     setSelectedDate(date);
     setCursorMs(peakTime(detectDayIncidents(datasetIndex, day)));
   };
@@ -510,6 +532,41 @@ export default function App() {
     setSelectedIncident(rankedIncidents.find(i => i.status !== 'Restored' && i.status !== 'Closed') ?? rankedIncidents[0]);
   }, [rankedIncidents, selectedIncident]);
 
+  // Customer complaints of the selected day up to the replay cursor, as map points next to their TP
+  const complaintPoints = useMemo<MapComplaintPoint[]>(() => {
+    if (dataMode !== 'EXCEL' || !datasetIndex || !selectedDay) return [];
+    const { complaints } = datasetIndex.dataset;
+    const points: MapComplaintPoint[] = [];
+    complaints.forEach((c, i) => {
+      const t = datasetIndex.complaintTimes[i];
+      if (t < selectedDay.startMs || t > cursorMs || !c.transformerId) return;
+      const pos = datasetIndex.positions.get(c.transformerId);
+      if (!pos) return;
+      // Spread customers of the same TP around it (stable per meter)
+      let h = 0;
+      for (const ch of c.meterId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+      const angle = (h % 360) * (Math.PI / 180);
+      const done = Boolean(c.completedAt && new Date(c.completedAt).getTime() <= cursorMs);
+      points.push({
+        id: c.id,
+        lat: pos.lat + Math.sin(angle) * 0.0018,
+        lng: pos.lng + Math.cos(angle) * 0.003,
+        open: !done,
+        synthetic: isSyntheticComplaint(c),
+        label: `${c.registeredAt.slice(11, 16)} · ${c.subTopic} · ${c.source}${isSyntheticComplaint(c) ? ' (sintetinis)' : ''}`,
+      });
+    });
+    return points;
+  }, [dataMode, datasetIndex, selectedDay, cursorMs]);
+
+  const handleSyntheticChange = (enabled: boolean) => {
+    setUseSynthetic(enabled);
+    clearRoutes();
+    setFieldReports({});
+    setIncidentOverrides({});
+    setCrews(dataModeCrews(rawDataset, enabled));
+  };
+
   // Extra KPI tiles: priority counts and damaged network elements (network totals from the dataset or demo grid)
   const kpiExtras = useMemo<KpiExtras>(() => {
     const active = rankedIncidents.filter(i => i.status !== 'Restored' && i.status !== 'Closed');
@@ -735,6 +792,7 @@ export default function App() {
         <MapSidebar
           layers={mapLayers}
           onChange={setMapLayers}
+          synthetic={dataMode === 'EXCEL' ? { enabled: useSynthetic, onChange: handleSyntheticChange } : undefined}
           schematicNote={dataMode === 'EXCEL' ? 'Objektų vietos schematinės: duomenyse nėra koordinačių, objektai išdėstyti aplink savo regioną.' : undefined}
         />
 
@@ -773,6 +831,7 @@ export default function App() {
             regions={dataMode === 'EXCEL' ? datasetIndex?.dataset.regions : undefined}
             stormCenters={stormCenters}
             layers={mapLayers}
+            complaintPoints={complaintPoints}
             resetViewKey={dataMode}
           />
 

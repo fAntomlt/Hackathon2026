@@ -21,6 +21,15 @@ export interface MapRegion {
   lng: number;
 }
 
+export interface MapComplaintPoint {
+  id: string;
+  lat: number;
+  lng: number;
+  open: boolean;
+  synthetic: boolean;
+  label: string;
+}
+
 export interface MapFocusRequest {
   assetId: string;
   nonce: number; // changes on every request so re-selecting the same asset flies again
@@ -46,6 +55,7 @@ interface LithuaniaMapProps {
   activeCrewId?: string | null;
   onCrewClick?: (crewId: string) => void;
   layers?: MapLayers;
+  complaintPoints?: MapComplaintPoint[];
   // Changing this value resets the view to the whole country (e.g. on data source switch)
   resetViewKey?: string;
 }
@@ -57,6 +67,14 @@ const STATUS_COLOR: Record<AssetState, string> = {
   AWAITING_CONFIRMATION: '#2dd4bf',
   HEALTHY: '#38bdf8',
   UNKNOWN: '#64748b',
+};
+
+// Line styles per voltage level (healthy); faulted spans use the status colour and are thicker
+const LINE_STYLE: Record<TopologyLink['lineType'], { color: string; weight: number; opacity: number }> = {
+  OVERHEAD_110KV: { color: '#60a5fa', weight: 3.2, opacity: 0.9 }, // 110 kV backbone
+  UNDERGROUND_10KV: { color: '#38bdf8', weight: 1.8, opacity: 0.6 }, // 10 kV trunk to substations
+  OVERHEAD_10KV: { color: '#0ea5e9', weight: 1.1, opacity: 0.6 }, // 10 kV feeders
+  LOW_VOLTAGE_04KV: { color: '#64748b', weight: 0.8, opacity: 0.4 },
 };
 
 const PRIORITY_RING: Record<'P1' | 'P2', string> = { P1: '#ffffff', P2: '#fb923c' };
@@ -154,6 +172,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
   activeCrewId,
   onCrewClick,
   layers: visibleLayers = DEFAULT_MAP_LAYERS,
+  complaintPoints = [],
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -171,6 +190,8 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
   onSelectRef.current = onSelectAsset;
 
   const [zoom, setZoom] = useState(7);
+  // Visible area when zoomed in; markers outside it are skipped (the full network has ~9,000 objects)
+  const [viewBounds, setViewBounds] = useState<L.LatLngBounds | null>(null);
   const showTiles = visibleLayers.basemap;
   const showLabels = visibleLayers.labels;
   const [activeRegion, setActiveRegion] = useState('ALL');
@@ -254,6 +275,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
       overlay: L.layerGroup().addTo(map),
     };
     map.on('zoomend', () => setZoom(map.getZoom()));
+    map.on('moveend', () => setViewBounds(map.getZoom() >= 10 ? map.getBounds().pad(0.4) : null));
     setZoom(map.getZoom());
     mapRef.current = map;
 
@@ -327,19 +349,48 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
     layers.overlay.clearLayers();
 
     const visible = new Set<string>();
+    const incidentAssets = new Set(activeIncidentAssetIds);
     for (const node of nodes) {
       const kind = kindOf(node);
       const focused = node.id === selectedAsset?.id || node.id === highlightedIncidentAssetId;
       // With the grid layer off only faults (and the focused object) are drawn
       const healthyShown = visibleLayers.grid && (zoom >= SHOW_FROM[kind] || kind === 'HV_SUBSTATION');
-      if (healthyShown || node.status !== 'HEALTHY' || focused) visible.add(node.id);
+      // Affected transformers/feeder breakers show as red lines from afar; their markers appear when
+      // zoomed in, unless the object is itself an incident
+      const faultShown =
+        node.status !== 'HEALTHY' && (zoom >= 10 || (kind !== 'TRANSFORMER' && kind !== 'FEEDER') || incidentAssets.has(node.id));
+      const inView = !viewBounds || viewBounds.contains([node.lat, node.lng]);
+      if ((healthyShown || faultShown || focused) && (inView || focused)) visible.add(node.id);
     }
 
+    // Lines, styled by voltage level. Healthy lines are batched into one layer per type (the full
+    // network is ~3,700 spans); faulted spans are drawn individually on top in their state colour.
+    const healthyByType = new Map<TopologyLink['lineType'], L.LatLngTuple[][]>();
+    const faulted: TopologyLink[] = [];
     for (const link of links) {
-      if (!visible.has(link.sourceId) || !visible.has(link.targetId)) continue;
+      const a = nodeById.get(link.sourceId);
+      const b = nodeById.get(link.targetId);
+      if (!a || !b) continue;
+      if (link.status === 'HEALTHY' || link.status === 'UNKNOWN') {
+        if (!visibleLayers.grid) continue;
+        const list = healthyByType.get(link.lineType) ?? [];
+        list.push([
+          [a.lat, a.lng],
+          [b.lat, b.lng],
+        ]);
+        healthyByType.set(link.lineType, list);
+      } else {
+        faulted.push(link);
+      }
+    }
+    const dim = zoom < 9 ? 0.75 : 1;
+    healthyByType.forEach((segments, type) => {
+      const style = LINE_STYLE[type];
+      L.polyline(segments, { color: style.color, weight: style.weight, opacity: style.opacity * dim, interactive: false }).addTo(layers.links);
+    });
+    for (const link of faulted) {
       const a = nodeById.get(link.sourceId)!;
       const b = nodeById.get(link.targetId)!;
-      const outage = link.status === 'CONFIRMED_OUTAGE' || link.status === 'PROBABLE_OUTAGE';
       L.polyline(
         [
           [a.lat, a.lng],
@@ -347,12 +398,28 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
         ],
         {
           color: STATUS_COLOR[link.status] ?? STATUS_COLOR.HEALTHY,
-          weight: outage ? 2.5 : 1.2,
-          opacity: outage ? 0.9 : 0.45,
+          weight: LINE_STYLE[link.lineType].weight + 1.3,
+          opacity: 0.95,
           dashArray: link.status === 'PROBABLE_OUTAGE' ? '5 4' : undefined,
           interactive: false,
         }
       ).addTo(layers.links);
+    }
+
+    // Customer complaints: small dots next to the customer's TP, open ones highlighted
+    if (visibleLayers.complaints) {
+      for (const c of complaintPoints) {
+        L.circleMarker([c.lat, c.lng], {
+          radius: zoom >= 11 ? 4 : zoom >= 9 ? 3 : 2.2,
+          stroke: zoom >= 11,
+          color: '#0b1322',
+          weight: 1,
+          fillColor: c.open ? '#fbbf24' : '#64748b',
+          fillOpacity: c.open ? 0.9 : 0.6,
+        })
+          .bindTooltip(escapeHtml(c.label), { direction: 'top', className: 'storm-map-tooltip' })
+          .addTo(layers.links);
+      }
     }
 
     // Draw healthy first so outages end up on top
@@ -467,7 +534,9 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
         }),
       })
         .bindTooltip(
-          `<b>${escapeHtml(crew.callSign)} · ${escapeHtml(crew.name)}</b><br>${escapeHtml(crew.currentLocation)}<br>${
+          `<b>${escapeHtml(crew.callSign)} · ${escapeHtml(crew.name)}</b><br>Vairuotojai: ${escapeHtml(
+            crew.members.map(m => m.name).join(', ')
+          )}<br>${escapeHtml(crew.currentLocation)}<br>${
             plan && plan.stops.length
               ? `Maršrutas: ${plan.stops.length} obj., pašalinta iki ${formatClockMs(plan.finishMs)}`
               : crew.status === 'AVAILABLE'
@@ -481,7 +550,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
         .on('click', () => onCrewClickRef.current?.(crew.id))
         .addTo(layers.overlay);
     }
-  }, [nodes, links, crews, nodeById, zoom, selectedAsset, highlightedIncidentAssetId, stormCenters, showLabels, regions, priorityByAsset, crewPlans, nowMs, activeCrewId, visibleLayers]);
+  }, [nodes, links, crews, nodeById, activeIncidentAssetIds, complaintPoints, viewBounds, zoom, selectedAsset, highlightedIncidentAssetId, stormCenters, showLabels, regions, priorityByAsset, crewPlans, nowMs, activeCrewId, visibleLayers]);
 
   // ---- Fly to the requested asset ----
   useEffect(() => {

@@ -682,7 +682,13 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                           </span>
                         </div>
                         <div className="text-slate-300 text-[11px] mt-0.5">
-                          Vadovas: <strong>{crew.leader}</strong> ({crew.membersCount} darbuotojai)
+                          Sudėtis: 2 vairuotojai –{' '}
+                          {crew.members.map((m, i) => (
+                            <React.Fragment key={m.name}>
+                              {i > 0 && ', '}
+                              <strong title={m.role}>{m.name}</strong>
+                            </React.Fragment>
+                          ))}
                         </div>
                       </div>
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${isAvailable ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
