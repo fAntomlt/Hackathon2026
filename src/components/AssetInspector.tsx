@@ -1,4 +1,6 @@
 import React from 'react';
+import { Truck } from 'lucide-react';
+import { CrewDistance, formatDuration } from '../engine/crewRouting';
 import {
   GridNode,
   TopologyLink,
@@ -23,6 +25,10 @@ interface AssetInspectorProps {
   onClose: () => void;
   allNodes: GridNode[];
   onSelectNode: (node: GridNode) => void;
+  // Nearest crews to this object (first = recommended)
+  nearestCrews?: CrewDistance[];
+  // Plans the crew to this object's fault (only offered when the object has an open incident)
+  onDispatchCrew?: (crewId: string) => void;
 }
 
 export const AssetInspector: React.FC<AssetInspectorProps> = ({
@@ -30,6 +36,8 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
   onClose,
   allNodes,
   onSelectNode,
+  nearestCrews = [],
+  onDispatchCrew,
 }) => {
   if (!asset) return null;
 
@@ -145,6 +153,49 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Nearest crews */}
+        {nearestCrews.length > 0 && (
+          <div className="bg-slate-950/80 p-2.5 rounded-xl border border-slate-800 space-y-1.5">
+            <div className="text-[10px] uppercase text-cyan-400 font-bold flex items-center gap-1">
+              <Truck className="w-3 h-3" /> Artimiausios brigados
+            </div>
+            {nearestCrews.map((c, i) => {
+              const available = c.crew.status === 'AVAILABLE';
+              return (
+                <div
+                  key={c.crew.id}
+                  className={`flex items-center gap-2 p-1.5 rounded border ${
+                    i === 0 && available ? 'bg-cyan-500/10 border-cyan-500/40' : 'bg-slate-900 border-slate-800'
+                  }`}
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[11px] text-slate-100 font-bold truncate">
+                      {c.crew.callSign}
+                      {i === 0 && available && <span className="ml-1.5 text-[9px] font-normal text-cyan-300">rekomenduojama</span>}
+                      {!available && <span className="ml-1.5 text-[9px] font-normal text-amber-300">užimta</span>}
+                    </div>
+                    <div className="text-[10px] text-slate-400 truncate">{c.crew.members.map(m => m.name).join(', ')}</div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-[13px] font-bold text-slate-100 tabular-nums">{c.km.toLocaleString('lt-LT')} km</div>
+                    <div className="text-[10px] text-slate-400">~{formatDuration(c.travelMinutes)}</div>
+                  </div>
+                  {onDispatchCrew && available && (
+                    <button
+                      onClick={() => onDispatchCrew(c.crew.id)}
+                      className="px-2 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-bold shrink-0"
+                      title="Įtraukti šį gedimą į brigados maršrutą (siuntimas – skiltyje „Brigados ir rangovai“)"
+                    >
+                      Siųsti
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            <div className="text-[9.5px] text-slate-500">Atstumas keliu apytikslis (tiesi linija × 1,3), greitis 50 km/h.</div>
+          </div>
+        )}
 
         {/* Upstream / Downstream Hierarchy */}
         <div className="bg-slate-950/80 p-2.5 rounded-xl border border-slate-800 space-y-1.5">

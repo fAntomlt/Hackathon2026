@@ -38,6 +38,26 @@ export interface CrewPlan {
   isDraft: boolean;
 }
 
+export interface CrewDistance {
+  crew: Crew;
+  km: number; // estimated road distance (straight line × road factor)
+  travelMinutes: number;
+}
+
+/**
+ * Crews ordered by distance to a point: available crews first (nearest first), then busy ones.
+ * The first entry is the recommendation.
+ */
+export function nearestCrews(pos: { lat: number; lng: number }, crews: Crew[], limit = 3): CrewDistance[] {
+  return crews
+    .map(crew => {
+      const km = haversineKm(crew, pos) * ROAD_FACTOR;
+      return { crew, km: Math.round(km * 10) / 10, travelMinutes: Math.round((km / SPEED_KMH) * 60) };
+    })
+    .sort((a, b) => Number(b.crew.status === 'AVAILABLE') - Number(a.crew.status === 'AVAILABLE') || a.km - b.km)
+    .slice(0, limit);
+}
+
 export function travelMinutes(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   return Math.round(((haversineKm(a, b) * ROAD_FACTOR) / SPEED_KMH) * 60);
 }

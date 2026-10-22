@@ -52,7 +52,7 @@ import {
 } from './engine/syntheticData';
 import { MapComplaintPoint } from './components/LithuaniaMap';
 import { FieldReport, FieldStatus, applyClosure, isIncidentClosed } from './engine/faultClosure';
-import { CrewPlan, formatClockMs, formatDuration, optimizeOrder, planRoute } from './engine/crewRouting';
+import { CrewPlan, formatClockMs, formatDuration, nearestCrews, optimizeOrder, planRoute } from './engine/crewRouting';
 import { UnifiedOperationsPanel } from './components/UnifiedOperationsPanel';
 import { AssetInspector } from './components/AssetInspector';
 import { DataImportModal } from './components/DataImportModal';
@@ -718,6 +718,21 @@ export default function App() {
     );
   };
 
+  // Nearest crews to a map object, and adding an incident to a crew's route from the map / card
+  const nearestForAsset = (assetId: string) => {
+    const pos = assetPositions.get(assetId);
+    return pos ? nearestCrews(pos, crews) : [];
+  };
+  const planCrewToIncident = (crewId: string, incidentId: string) => {
+    const existing = routeDraft?.crewId === crewId ? routeDraft.incidentIds : crewRoutes[crewId]?.incidentIds ?? [];
+    setOpenCrewId(crewId);
+    setRouteDraft({ crewId, incidentIds: existing.includes(incidentId) ? existing : [...existing, incidentId] });
+    setIsSidebarOpen(true);
+    setFocusCrewRequest({ crewId, nonce: Date.now() });
+  };
+  const openIncidentAt = (node: GridNode) =>
+    rankedIncidents.find(i => !isIncidentClosed(i) && (i.assetId === node.id || i.assetId === node.parentId));
+
   // Route block of a crew in the crews panel: dispatched route, draft being built, or a start button
   const routeCandidates = rankedIncidents.filter(i => !isIncidentClosed(i));
   const incidentsById = new Map(rankedIncidents.map(i => [i.id, i]));
@@ -851,6 +866,12 @@ export default function App() {
               onClose={() => setSelectedAsset(null)}
               allNodes={nodes}
               onSelectNode={node => setSelectedAsset(node)}
+              nearestCrews={nearestForAsset(selectedAsset.id)}
+              onDispatchCrew={
+                openIncidentAt(selectedAsset)
+                  ? crewId => planCrewToIncident(crewId, openIncidentAt(selectedAsset)!.id)
+                  : undefined
+              }
             />
           )}
         </div>
@@ -913,6 +934,7 @@ export default function App() {
               onStartRepair={handleStartRepair}
               onCompleteRestoration={handleCompleteRestoration}
               renderCrewRoute={renderCrewRoute}
+              recommendCrew={inc => nearestForAsset(inc.assetId).find(c => c.crew.status === 'AVAILABLE')}
               focusCrewRequest={focusCrewRequest}
               onFieldReport={(pointId, status, manualClose) => {
                 const inc = rankedIncidents.find(i => i.faultPoints?.some(p => p.id === pointId));

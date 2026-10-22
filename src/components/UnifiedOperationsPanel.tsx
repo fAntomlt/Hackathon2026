@@ -35,6 +35,7 @@ import { PriorityBadge, PriorityDetails, PrioritySummary, PriorityWeightsEditor 
 import { InspectionActModal } from './InspectionActModal';
 import { FaultPointsView } from './FaultPointsView';
 import { FieldStatus } from '../engine/faultClosure';
+import { CrewDistance, formatDuration } from '../engine/crewRouting';
 
 interface UnifiedOperationsPanelProps {
   incidents: Incident[];
@@ -54,6 +55,8 @@ interface UnifiedOperationsPanelProps {
   onFieldReport: (pointId: string, status: FieldStatus, manualClose?: boolean) => void;
   // Route block shown in each crew's card (build / dispatched route)
   renderCrewRoute?: (crewId: string) => React.ReactNode;
+  // Nearest available crew to an incident, by distance
+  recommendCrew?: (incident: Incident) => CrewDistance | undefined;
   // Switches to the crews tab and scrolls to this crew (crew clicked on the map)
   focusCrewRequest?: { crewId: string; nonce: number } | null;
   kpis: OperationalKPIs;
@@ -76,6 +79,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
   onCompleteRestoration,
   onFieldReport,
   renderCrewRoute,
+  recommendCrew,
   focusCrewRequest,
   kpis,
 }) => {
@@ -311,7 +315,9 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
           <div className="flex-1 min-h-0 overflow-y-auto p-3">
           {/* Focused Incident Card */}
           {currentIncident && (() => {
-            const { bestCrew } = recommendBestCrew(currentIncident, crews);
+            // Nearest available crew by distance (falls back to the qualification-based pick)
+            const nearest = recommendCrew?.(currentIncident);
+            const bestCrew = nearest?.crew ?? recommendBestCrew(currentIncident, crews).bestCrew;
             const hasAct = Boolean(currentIncident.inspectionAct);
             const status = currentIncident.status;
 
@@ -433,6 +439,11 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                       >
                         <Search className="w-4 h-4" />
                         Siųsti {bestCrew?.callSign || 'brigadą'} apžiūrai
+                        {nearest && (
+                          <span className="font-normal opacity-80">
+                            · {nearest.km.toLocaleString('lt-LT')} km, ~{formatDuration(nearest.travelMinutes)}
+                          </span>
+                        )}
                       </button>
                     </div>
                   )}
