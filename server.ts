@@ -3,6 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
+import { buildDataset } from './scripts/excel-dataset.mjs';
 
 dotenv.config();
 
@@ -32,6 +33,25 @@ if (geminiApiKey && geminiApiKey !== 'MY_GEMINI_API_KEY') {
     console.warn('Failed to initialize GoogleGenAI with key, will use deterministic fallback.', err);
   }
 }
+
+// GET /api/data/dataset – the Excel files (events_data*.xlsx, *kreipin*.xlsx) parsed once at startup
+let datasetJson: string | null = null;
+let datasetError = '';
+try {
+  const { dataset, summary } = buildDataset();
+  datasetJson = JSON.stringify(dataset);
+  console.log(`Dataset loaded: ${summary}`);
+} catch (err) {
+  datasetError = err instanceof Error ? err.message : String(err);
+  console.warn(`Dataset not loaded, the app falls back to the demo scenario: ${datasetError}`);
+}
+
+app.get('/api/data/dataset', (_req, res) => {
+  if (!datasetJson) {
+    return res.status(404).json({ error: datasetError });
+  }
+  res.type('application/json').send(datasetJson);
+});
 
 // POST /api/ai/advisor-explain
 app.post('/api/ai/advisor-explain', async (req, res) => {

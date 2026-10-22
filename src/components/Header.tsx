@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { SimulationStage } from '../types/grid';
 
+export type DataMode = 'DEMO' | 'EXCEL';
+
 interface HeaderProps {
   currentStage: SimulationStage;
   isPlaying: boolean;
@@ -20,6 +22,11 @@ interface HeaderProps {
   onReset: () => void;
   onOpenImport: () => void;
   onOpenTelemetryLog: () => void;
+  dataMode: DataMode;
+  onDataModeChange: (mode: DataMode) => void;
+  isDatasetAvailable: boolean;
+  // Replaces the demo stage pills in Excel data mode.
+  datasetControls?: React.ReactNode;
 }
 
 const STAGES: { stage: SimulationStage; label: string }[] = [
@@ -40,6 +47,10 @@ export const Header: React.FC<HeaderProps> = ({
   onReset,
   onOpenImport,
   onOpenTelemetryLog,
+  dataMode,
+  onDataModeChange,
+  isDatasetAvailable,
+  datasetControls,
 }) => {
   const [clockTime, setClockTime] = useState<string>('');
 
@@ -80,7 +91,30 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Scenario Stage Pills (Clean, minimal, 1-click) */}
+      <div className="flex items-center gap-2">
+      {/* Data source: scripted demo vs. imported Excel data */}
+      <div className="flex items-center gap-1 bg-[#0f172a] p-1 rounded-lg border border-slate-800">
+        {(['EXCEL', 'DEMO'] as const).map(mode => (
+          <button
+            key={mode}
+            onClick={() => onDataModeChange(mode)}
+            disabled={mode === 'EXCEL' && !isDatasetAvailable}
+            className={`px-2.5 py-1 rounded text-xs font-mono transition-all disabled:opacity-30 ${
+              dataMode === mode
+                ? 'bg-cyan-400 text-slate-950 font-bold shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+            }`}
+            title={mode === 'EXCEL' ? 'Skaitiklių įvykiai ir klientų kreipiniai iš Excel failų' : 'Surežisuotas 6 etapų demonstracinis scenarijus'}
+          >
+            {mode === 'EXCEL' ? 'Tikri duomenys' : 'Demo'}
+          </button>
+        ))}
+      </div>
+
+      {dataMode === 'EXCEL' ? (
+        datasetControls
+      ) : (
+      /* Scenario Stage Pills (Clean, minimal, 1-click) */
       <div className="flex items-center gap-1 bg-[#0f172a] p-1 rounded-lg border border-slate-800">
         {STAGES.map(s => {
           const isCurrent = currentStage === s.stage;
@@ -132,6 +166,8 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <RotateCcw className="w-3.5 h-3.5" />
         </button>
+      </div>
+      )}
       </div>
 
       {/* Right Controls: Telemetry & Import */}

@@ -3,9 +3,10 @@ import { OperationalKPIs } from '../types/grid';
 
 interface KpiBarProps {
   kpis: OperationalKPIs;
+  stormFront?: string[]; // regions; defaults to the demo scenario's front
 }
 
-export const KpiBar: React.FC<KpiBarProps> = ({ kpis }) => {
+export const KpiBar: React.FC<KpiBarProps> = ({ kpis, stormFront }) => {
   return (
     <div className="bg-[#0b1220] border-b border-slate-800/80 px-4 py-2 flex items-center justify-between text-xs font-mono select-none overflow-x-auto shrink-0">
       <div className="flex items-center gap-6 text-slate-300">
@@ -54,7 +55,10 @@ export const KpiBar: React.FC<KpiBarProps> = ({ kpis }) => {
       </div>
 
       <div className="text-[11px] text-slate-400 hidden lg:flex items-center gap-2">
-        <span>Vėtros frontas: <strong>Jonava · Molėtai · Švenčionėliai</strong></span>
+        <span>
+          Vėtros frontas:{' '}
+          <strong>{(stormFront ?? ['Jonava', 'Molėtai', 'Švenčionėliai']).join(' · ') || '—'}</strong>
+        </span>
       </div>
     </div>
   );

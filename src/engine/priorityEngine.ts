@@ -107,10 +107,11 @@ export function calculateIncidentPriorityScore(
  */
 export function rankIncidents(
   incidents: Incident[],
-  weights: PriorityWeights = DEFAULT_PRIORITY_WEIGHTS
+  weights: PriorityWeights = DEFAULT_PRIORITY_WEIGHTS,
+  minReferenceCustomers: number = 2000
 ): Incident[] {
   // Find max customers in dataset for relative scaling
-  const maxCust = Math.max(...incidents.map(i => i.affectedCustomers), 2000);
+  const maxCust = Math.max(...incidents.map(i => i.affectedCustomers), minReferenceCustomers);
 
   const scored = incidents.map(inc => {
     const { totalScore } = calculateIncidentPriorityScore(inc, weights, maxCust);

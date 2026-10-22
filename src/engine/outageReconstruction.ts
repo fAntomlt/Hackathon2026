@@ -195,7 +195,9 @@ export function reconstructOutages(
       POWER_UP: 0,
       VOLTAGE_NORMAL: 0,
       VOLTAGE_MISSING: 0,
+      VOLTAGE_LOW: 0,
       COMMUNICATION_LOST: 0,
+      COMMUNICATION_RESTORED: 0,
     };
 
     cluster.forEach(s => {

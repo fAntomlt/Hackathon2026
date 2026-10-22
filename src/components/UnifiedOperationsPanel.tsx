@@ -350,6 +350,42 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                       </div>
                     </div>
 
+                    {/* Excel data mode: evidence and linked customer complaints */}
+                    {currentIncident.detectionSource && (
+                      <div className="p-2 rounded-lg bg-[#090f1b] border border-slate-800 space-y-1.5 text-[11px]">
+                        <div className="flex items-center justify-between text-[10px] uppercase font-bold">
+                          <span className="text-slate-400">
+                            {currentIncident.detectionSource === 'TELEMETRY' ? 'Skaitiklių duomenys' : 'Tik klientų kreipiniai'}
+                          </span>
+                          <span className="text-slate-500 font-mono normal-case">
+                            {currentIncident.firstDetectedTime} · {currentIncident.durationMinutes} min. · patikimumas {Math.round(currentIncident.confidence * 100)}%
+                          </span>
+                        </div>
+                        <p className="font-sans text-slate-300 leading-snug">{currentIncident.telemetryEvidence}</p>
+                        {(currentIncident.customerComplaints?.length ?? 0) > 0 && (
+                          <div className="space-y-1 pt-1 border-t border-slate-800">
+                            <div className="text-[10px] uppercase font-bold text-slate-400">
+                              Klientų kreipiniai ({currentIncident.customerComplaints!.length}):
+                            </div>
+                            {currentIncident.customerComplaints!.slice(0, 5).map(c => (
+                              <div key={c.id} className="flex items-start justify-between gap-2 font-mono text-[10px]">
+                                <span className="text-slate-300">
+                                  {c.registeredAt.slice(11, 16)} · {c.subTopic}
+                                  <span className="text-slate-500"> · {c.source}</span>
+                                </span>
+                                <span className={c.status === 'Įvykdyta' ? 'text-emerald-400' : 'text-amber-300'}>{c.status}</span>
+                              </div>
+                            ))}
+                            {currentIncident.customerComplaints!.length > 5 && (
+                              <div className="text-[10px] text-slate-500 font-mono">
+                                ir dar {currentIncident.customerComplaints!.length - 5}…
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {/* Current Dispatch Status Pill */}
                     <div className="p-2 rounded-lg bg-[#090f1b] border border-slate-800 flex items-center justify-between text-[11px]">
                       <span className="text-slate-400">Dabartinis etapas:</span>
@@ -396,7 +432,10 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                       {status === 'Detected' && (
                         <div className="space-y-2">
                           <p className="text-[11px] font-sans text-slate-300 leading-normal">
-                            Gedimas užfiksuotas telemetrijos. Reikia išsiųsti operatyvinę brigadą įvertinti pažeidimų mąstą ir surašyti defektinį aktą.
+                            {currentIncident.detectionSource === 'COMPLAINTS'
+                              ? 'Gedimas nustatytas iš klientų kreipinių (skaitiklių signalų nėra).'
+                              : 'Gedimas užfiksuotas telemetrijos.'}{' '}
+                            Reikia išsiųsti operatyvinę brigadą įvertinti pažeidimų mąstą ir surašyti defektinį aktą.
                           </p>
                           <button
                             onClick={() => {

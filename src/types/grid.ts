@@ -17,7 +17,9 @@ export type TelemetryEventType =
   | 'POWER_UP'
   | 'VOLTAGE_NORMAL'
   | 'VOLTAGE_MISSING'
-  | 'COMMUNICATION_LOST';
+  | 'VOLTAGE_LOW'
+  | 'COMMUNICATION_LOST'
+  | 'COMMUNICATION_RESTORED';
 
 export interface TelemetrySignal {
   id: string;
@@ -51,7 +53,7 @@ export interface GridNode {
   voltageLevel: string; // e.g. "110kV/10kV", "10kV", "0.4kV", "230V"
   lat: number;
   lng: number;
-  region: 'Jonava' | 'Molėtai' | 'Švenčionėliai' | 'Rimkai';
+  region: string; // 110 kV supply area, e.g. 'Jonava'
   parentId?: string; // Topological parent (Substation -> Feeder -> Transformer -> Meter)
   downstreamCustomerCount: number;
   criticalFacility?: CriticalFacility;
@@ -128,7 +130,7 @@ export interface Incident {
   id: string;
   title: string;
   location: string;
-  region: 'Jonava' | 'Molėtai' | 'Švenčionėliai' | 'Rimkai';
+  region: string; // 110 kV supply area, e.g. 'Jonava'
   assetId: string;
   assetType: AssetType;
   voltageLevel: string;
@@ -157,6 +159,27 @@ export interface Incident {
   explanation?: string;
   restorationEffortHours: number;
   consumerCategory?: 'I KATEGORIJA' | 'II KATEGORIJA' | 'III KATEGORIJA';
+  // Excel data mode only
+  detectionSource?: 'TELEMETRY' | 'COMPLAINTS';
+  restoredAt?: string;
+  customerComplaints?: CustomerComplaint[];
+}
+
+// Customer outage complaint (klientų kreipinys) from the Excel dataset.
+export interface CustomerComplaint {
+  id: string;
+  requestId: string;
+  registeredAt: string; // local ISO "YYYY-MM-DDTHH:MM:SS"
+  respondedAt: string | null;
+  completedAt: string | null;
+  meterId: string;
+  transformerId: string | null;
+  source: string;
+  status: string;
+  topic: string;
+  subTopic: string;
+  department: string;
+  address: string;
 }
 
 export interface Crew {
