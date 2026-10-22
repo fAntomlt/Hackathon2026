@@ -2,7 +2,7 @@
 // storm scale and dispatch rules. Usage: bun run check:dispatch
 import { buildDataset } from './excel-dataset.mjs';
 import { Dataset, buildDatasetIndex, detectDayIncidents, incidentsAtCursor, parseLocal } from '../src/engine/datasetEngine';
-import { syntheticCrews, withSyntheticComplaints, withSyntheticCriticalFacilities, withSyntheticNetwork, withSyntheticStorm } from '../src/engine/syntheticData';
+import { STORM_COUNTIES, countyOf, syntheticCrews, withSyntheticComplaints, withSyntheticCriticalFacilities, withSyntheticNetwork, withSyntheticStorm } from '../src/engine/syntheticData';
 import { applyClosure, isIncidentClosed } from '../src/engine/faultClosure';
 import { DEFAULT_PRIORITY_MODEL, prioritizeIncidents } from '../src/engine/priorityModel';
 import { Assignment, applyDispatch, simulateDispatch, taskFromIncident } from '../src/engine/dispatchSimulation';
@@ -69,6 +69,8 @@ const check = (name: string, ok: boolean) => {
 };
 check(`peak open fault points ~30k (${peakPoints})`, peakPoints >= 25000 && peakPoints <= 35000);
 check(`peak customers without power up to 500k (${peakCustomers})`, peakCustomers > 350000 && peakCustomers <= 500000);
+const outside = [...new Set(day.detected.map(d => index.regions.get(index.substations.get(index.feeders.get(index.transformers.get(d.assetId)?.feederId ?? d.assetId)?.substationId ?? d.assetId)?.regionId ?? '')?.name ?? '').filter(n => !STORM_COUNTIES.includes(countyOf(n) ?? '')))];
+check(`storm only in ${STORM_COUNTIES.join(', ')} counties (outside: ${outside.join(', ') || 'none'})`, outside.length === 0);
 check(`~150 crews (${crews.length})`, crews.length >= 140 && crews.length <= 170);
 check(`all crews busy at the peak (${busyAtPeak})`, busyAtPeak === crews.length);
 check(`no P1 waits over an hour for a crew (${p1WaitingLong})`, p1WaitingLong === 0);

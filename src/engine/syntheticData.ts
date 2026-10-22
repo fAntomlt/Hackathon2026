@@ -329,6 +329,24 @@ const GENITIVE_OTHER: Record<string, string> = {
   Kupiškis: 'Kupiškio', Anykščiai: 'Anykščių',
 };
 
+// County (apskritis) of each region, for limiting the storm to the counties that were hit
+const COUNTY: Record<string, string> = {
+  Vilnius: 'Vilniaus', Šalčininkai: 'Vilniaus', Trakai: 'Vilniaus', Elektrėnai: 'Vilniaus', Ukmergė: 'Vilniaus',
+  Širvintos: 'Vilniaus', Švenčionėliai: 'Vilniaus',
+  Kaunas: 'Kauno', Prienai: 'Kauno', Jonava: 'Kauno', Rimkai: 'Kauno', Kaišiadorys: 'Kauno', Kėdainiai: 'Kauno', Raseiniai: 'Kauno',
+  Klaipėda: 'Klaipėdos', Kretinga: 'Klaipėdos', Šilutė: 'Klaipėdos', Skuodas: 'Klaipėdos',
+  Šiauliai: 'Šiaulių', Akmenė: 'Šiaulių', Joniškis: 'Šiaulių', Pakruojis: 'Šiaulių', Radviliškis: 'Šiaulių', Kelmė: 'Šiaulių',
+  Panevėžys: 'Panevėžio', Biržai: 'Panevėžio', Rokiškis: 'Panevėžio', Pasvalys: 'Panevėžio', Kupiškis: 'Panevėžio',
+  Utena: 'Utenos', Molėtai: 'Utenos', Zarasai: 'Utenos', Visaginas: 'Utenos', Ignalina: 'Utenos', Anykščiai: 'Utenos',
+  Alytus: 'Alytaus', Varėna: 'Alytaus', Druskininkai: 'Alytaus', Lazdijai: 'Alytaus',
+  Tauragė: 'Tauragės', Jurbarkas: 'Tauragės',
+  Telšiai: 'Telšių', Mažeikiai: 'Telšių', Plungė: 'Telšių',
+  Marijampolė: 'Marijampolės', Vilkaviškis: 'Marijampolės', Šakiai: 'Marijampolės',
+};
+/** Counties the storm hit (per the actual event); the others keep their supply. */
+export const STORM_COUNTIES = ['Utenos', 'Kauno', 'Panevėžio', 'Vilniaus', 'Alytaus', 'Šiaulių', 'Klaipėdos'];
+export const countyOf = (regionName: string) => COUNTY[regionName];
+
 const STORM_FACILITIES: FacilityTemplate[] = [
   ['HOSPITAL', 'ligoninė', 1, 6],
   ['WATER_SUPPLY', 'vandenvietė', 1, undefined],
@@ -342,7 +360,8 @@ const STORM_FACILITIES: FacilityTemplate[] = [
 ];
 
 /**
- * A country-wide storm on the data's storm day, over the synthetic network: a front moving from the
+ * A storm on the data's storm day over the synthetic network of the counties it hit (Utenos, Kauno,
+ * Panevėžio, Vilniaus, Alytaus, Šiaulių and Klaipėdos; STORM_COUNTIES): a front moving from the
  * coast (≈05:30) to the east (≈10:30) knocks out whole 10 kV substations, feeder sections (every TP
  * downstream of the damaged span) and single TPs, with more trees falling for a few hours after the
  * front. Meters of the affected TPs report Power Down / Voltage missing; some feeders come back on
@@ -424,9 +443,10 @@ export function withSyntheticStorm(dataset: Dataset): Dataset {
 
   for (const [regionId, subs] of subsByRegion) {
     const region = regionById.get(regionId)!;
+    if (!STORM_COUNTIES.includes(COUNTY[region.name] ?? '')) continue;
     // Front from the coast (lng ≈ 21) at 05:30 to the east (lng ≈ 26.5) at 10:30
     const front = dayStart + 5.5 * 60 * MINUTE + ((region.lng - 21) / 5.5) * 5 * 60 * MINUTE;
-    const intensity = 0.45 + r() * 0.55;
+    const intensity = 0.6 + r() * 0.4;
     // Most damage when the front passes, more trees falling for up to 4 hours after it
     const hit = () => front + (r() < 0.65 ? r() * 50 : 50 + r() * 190) * MINUTE;
     for (const subId of subs) {
@@ -443,9 +463,9 @@ export function withSyntheticStorm(dataset: Dataset): Dataset {
           const from = Math.floor(r() * trs.length * 0.5);
           outage(trs.slice(from), hit(), () => 2 + Math.floor(r() * 2), 0.3, region.name);
           // and single TPs upstream of it can fail too
-          trs.slice(0, from).forEach(tr => r() < 0.16 * intensity && outage([tr], hit() + 30 * MINUTE, () => 8 + Math.floor(r() * 16), 0.1, region.name));
+          trs.slice(0, from).forEach(tr => r() < 0.24 * intensity && outage([tr], hit() + 30 * MINUTE, () => 12 + Math.floor(r() * 20), 0.1, region.name));
         } else {
-          trs.forEach(tr => r() < 0.3 * intensity && outage([tr], hit(), () => 8 + Math.floor(r() * 16), 0.1, region.name));
+          trs.forEach(tr => r() < 0.42 * intensity && outage([tr], hit(), () => 12 + Math.floor(r() * 20), 0.1, region.name));
         }
       }
     }
