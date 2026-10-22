@@ -1,0 +1,7 @@
+{
+  "name": "Storm AI Commander",
+  "description": "AI-powered electricity distribution grid restoration control center for severe weather storm events.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+
