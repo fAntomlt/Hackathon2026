@@ -36,11 +36,11 @@ export const DatasetTimeline: React.FC<DatasetTimelineProps> = ({
         value={selectedDate}
         onChange={e => onSelectDate(e.target.value)}
         className="bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-xs font-mono text-slate-200"
-        title="Diena"
+        title="Diena (⚡ – yra skaitiklių signalų)"
       >
         {days.map(d => (
           <option key={d.date} value={d.date}>
-            {d.date} · {d.outageSignals > 0 ? `${d.outageSignals} sign.` : 'be signalų'} · {d.complaints} kreip.
+            {d.date}{d.outageSignals > 0 ? ' ⚡' : ''}
           </option>
         ))}
       </select>

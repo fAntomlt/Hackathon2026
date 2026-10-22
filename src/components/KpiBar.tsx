@@ -20,7 +20,7 @@ export const KpiBar: React.FC<KpiBarProps> = ({ kpis, stormFront }) => {
 
         {/* Unserved Customers */}
         <div className="flex items-center gap-2">
-          <span className="text-slate-500 uppercase tracking-wider text-[11px]">Atsijungę vartotojai:</span>
+          <span className="text-slate-500 uppercase tracking-wider text-[11px]">Be elektros:</span>
           <span className={`font-bold tabular-nums text-sm ${kpis.customersWithoutPower > 0 ? 'text-amber-400' : 'text-slate-300'}`}>
             {kpis.customersWithoutPower.toLocaleString()}
           </span>
@@ -28,12 +28,9 @@ export const KpiBar: React.FC<KpiBarProps> = ({ kpis, stormFront }) => {
 
         {/* Critical Facilities */}
         <div className="flex items-center gap-2">
-          <span className="text-slate-500 uppercase tracking-wider text-[11px]">Kritiniai objektai:</span>
+          <span className="text-slate-500 uppercase tracking-wider text-[11px]">Kritiniai:</span>
           <span className={`font-bold tabular-nums text-sm ${kpis.criticalFacilitiesAffected > 0 ? 'text-rose-400' : 'text-slate-400'}`}>
             {kpis.criticalFacilitiesAffected}
-            <span className="text-[10px] font-normal text-slate-400 ml-1">
-              {kpis.criticalFacilitiesAffected > 0 ? '(Ligoninė, Vanduo)' : ''}
-            </span>
           </span>
         </div>
 
@@ -47,16 +44,16 @@ export const KpiBar: React.FC<KpiBarProps> = ({ kpis, stormFront }) => {
 
         {/* Available Brigades */}
         <div className="flex items-center gap-2">
-          <span className="text-slate-500 uppercase tracking-wider text-[11px]">Budinčios brigados:</span>
+          <span className="text-slate-500 uppercase tracking-wider text-[11px]">Brigados:</span>
           <span className="font-bold tabular-nums text-sm text-cyan-400">
             {kpis.availableCrews} <span className="text-slate-500 font-normal">/ {kpis.totalCrews}</span>
           </span>
         </div>
       </div>
 
-      <div className="text-[11px] text-slate-400 hidden lg:flex items-center gap-2">
+      <div className="text-[11px] text-slate-400 hidden xl:flex items-center gap-2">
         <span>
-          Vėtros frontas:{' '}
+          ⛈{' '}
           <strong>{(stormFront ?? ['Jonava', 'Molėtai', 'Švenčionėliai']).join(' · ') || '—'}</strong>
         </span>
       </div>

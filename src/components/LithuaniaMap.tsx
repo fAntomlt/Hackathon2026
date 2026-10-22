@@ -3,6 +3,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Crew, GridNode, TopologyLink, AssetState } from '../types/grid';
 import { LITHUANIA_MUNICIPALITIES, LITHUANIA_OUTLINE, Polygon } from '../data/lithuaniaGeo';
+import { PriorityClass } from '../engine/priorityModel';
 import { ZoomIn, ZoomOut, RotateCcw, Map as MapIcon, Tag, Crosshair } from 'lucide-react';
 
 /**
@@ -33,6 +34,8 @@ interface LithuaniaMapProps {
   focusRequest?: MapFocusRequest | null;
   // Asset ids of active (not restored) incidents, used to shade municipalities
   activeIncidentAssetIds?: string[];
+  // Priority class per active incident asset; P1/P2 get a coloured ring
+  priorityByAsset?: Map<string, PriorityClass>;
   regions?: MapRegion[];
   stormCenters?: { lat: number; lng: number; label: string }[];
   // Shown when object positions are generated rather than real coordinates
@@ -48,6 +51,8 @@ const STATUS_COLOR: Record<AssetState, string> = {
   HEALTHY: '#38bdf8',
   UNKNOWN: '#64748b',
 };
+
+const PRIORITY_RING: Record<'P1' | 'P2', string> = { P1: '#ffffff', P2: '#fb923c' };
 
 const LT_BOUNDS = L.latLngBounds([53.85, 20.9], [56.5, 26.9]);
 
@@ -73,10 +78,10 @@ const SHOW_FROM: Record<NodeKind, number> = {
 const LABEL_FROM: Record<NodeKind, number> = {
   HV_SUBSTATION: 7,
   CRITICAL: 10,
-  SUBSTATION: 11,
-  FEEDER: 12.5,
-  TRANSFORMER: 14,
-  METER: 15.5,
+  SUBSTATION: 12,
+  FEEDER: 13.5,
+  TRANSFORMER: 15,
+  METER: 16,
 };
 const RADIUS: Record<NodeKind, number> = {
   HV_SUBSTATION: 8,
@@ -133,6 +138,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
   highlightedIncidentAssetId,
   focusRequest,
   activeIncidentAssetIds = [],
+  priorityByAsset,
   regions,
   stormCenters,
   schematicNote,
@@ -262,7 +268,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
     const map = mapRef.current;
     const layers = layersRef.current;
     if (!map || !layers) return;
-    if (showLabels && zoom >= 8.5) layers.muniLabels.addTo(map);
+    if (showLabels && zoom >= 9.5) layers.muniLabels.addTo(map);
     else layers.muniLabels.remove();
   }, [zoom, showLabels]);
 
@@ -340,6 +346,16 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
       const isSelected = node.id === selectedAsset?.id;
       const isHighlighted = node.id === highlightedIncidentAssetId;
       const color = STATUS_COLOR[node.status] ?? STATUS_COLOR.HEALTHY;
+      const priorityClass = priorityByAsset?.get(node.id);
+      if ((priorityClass === 'P1' || priorityClass === 'P2') && !isSelected && !isHighlighted) {
+        L.circleMarker([node.lat, node.lng], {
+          radius: RADIUS[kind] + 5,
+          color: PRIORITY_RING[priorityClass],
+          weight: 2.5,
+          fill: false,
+          interactive: false,
+        }).addTo(layers.nodes);
+      }
       const marker = L.circleMarker([node.lat, node.lng], {
         radius: RADIUS[kind] + (isSelected || isHighlighted ? 3 : 0),
         color: isSelected || isHighlighted ? '#ffffff' : kind === 'CRITICAL' ? '#f43f5e' : color,
@@ -351,11 +367,13 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
         // Status shown as a filled core inside the substation ring
         L.circleMarker([node.lat, node.lng], { radius: RADIUS[kind] / 2, stroke: false, fillColor: color, fillOpacity: 1, interactive: false }).addTo(layers.nodes);
       }
-      const label = `${escapeHtml(node.name)}${node.downstreamCustomerCount ? ` · ${node.downstreamCustomerCount} vart.` : ''}`;
+      // Permanent labels carry just a short name; details stay in the hover tooltip
+      const details = `${priorityClass ? `<b>${priorityClass}</b> · ` : ''}${escapeHtml(node.name)}${node.downstreamCustomerCount ? ` · ${node.downstreamCustomerCount} vart.` : ''}`;
       if (showLabels && (zoom >= LABEL_FROM[kind] || isSelected || isHighlighted)) {
-        marker.bindTooltip(label, { permanent: true, direction: 'bottom', offset: [0, 6], className: 'storm-map-label' });
+        const short = kind === 'HV_SUBSTATION' && regions ? node.region : node.name.replace(/^Pastotė /, '');
+        marker.bindTooltip(escapeHtml(short), { permanent: true, direction: 'bottom', offset: [0, 6], className: 'storm-map-label' });
       } else {
-        marker.bindTooltip(label, { direction: 'top', className: 'storm-map-tooltip' });
+        marker.bindTooltip(details, { direction: 'top', className: 'storm-map-tooltip' });
       }
       marker.on('click', () => onSelectRef.current(node));
       marker.addTo(layers.nodes);
@@ -384,10 +402,6 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
         fillOpacity: 0.08,
         interactive: false,
       }).addTo(layers.overlay);
-      L.marker([c.lat + 0.14, c.lng], {
-        interactive: false,
-        icon: L.divIcon({ className: '', html: `<div class="storm-storm-label">⛈ ${escapeHtml(c.label)}</div>`, iconSize: [0, 0] }),
-      }).addTo(layers.overlay);
     }
 
     for (const crew of crews) {
@@ -395,19 +409,19 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
       L.marker([crew.lat, crew.lng], {
         icon: L.divIcon({
           className: '',
-          html: `<div class="storm-crew-pin ${busy ? 'busy' : ''}">🚚 ${escapeHtml(crew.callSign)}</div>`,
+          html: `<div class="storm-crew-pin ${busy ? 'busy' : ''}">🚚</div>`,
           iconSize: [0, 0],
         }),
       })
         .bindTooltip(
-          `<b>${escapeHtml(crew.name)}</b><br>${escapeHtml(crew.currentLocation)}<br>${
+          `<b>${escapeHtml(crew.callSign)} · ${escapeHtml(crew.name)}</b><br>${escapeHtml(crew.currentLocation)}<br>${
             crew.status === 'AVAILABLE' ? 'Laisva' : crew.status === 'EN_ROUTE' ? 'Kelyje' : 'Darbai objekte'
           }`,
           { direction: 'top', className: 'storm-map-tooltip' }
         )
         .addTo(layers.overlay);
     }
-  }, [nodes, links, crews, nodeById, zoom, selectedAsset, highlightedIncidentAssetId, stormCenters, showLabels]);
+  }, [nodes, links, crews, nodeById, zoom, selectedAsset, highlightedIncidentAssetId, stormCenters, showLabels, regions, priorityByAsset]);
 
   // ---- Fly to the requested asset ----
   useEffect(() => {
@@ -455,7 +469,6 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
         onWheel={stop}
         className="absolute top-3 left-3 z-[1000] flex items-center gap-1.5 bg-[#0f172a]/90 backdrop-blur-md px-2 py-1.5 rounded-lg border border-slate-800 shadow-md"
       >
-        <span className="text-[11px] font-mono text-slate-400 uppercase tracking-wider px-1">Regionas:</span>
         <select
           value={activeRegion}
           onChange={e => handleSelectRegion(e.target.value)}
@@ -477,7 +490,6 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
           title="Gatvių žemėlapio fonas (reikia interneto)"
         >
           <MapIcon className="w-3.5 h-3.5" />
-          Fonas
         </button>
         <button
           onClick={() => setShowLabels(v => !v)}
@@ -487,7 +499,6 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
           title="Rodyti pavadinimus"
         >
           <Tag className="w-3.5 h-3.5" />
-          Etiketės
         </button>
       </div>
 
@@ -538,11 +549,11 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
           <span className="w-2 h-2 rounded-full bg-sky-400" />
           <span className="text-slate-300">Normalus</span>
         </span>
-        <span className="flex items-center gap-1.5 border-l border-slate-700 pl-2">
-          <span className="w-3 h-2 bg-red-500/40 border border-red-900" />
-          <span className="text-slate-300">Savivaldybė su gedimais</span>
-        </span>
-        {schematicNote && <span className="border-l border-slate-700 pl-2 text-slate-500">{schematicNote}</span>}
+        {schematicNote && (
+          <span className="border-l border-slate-700 pl-2 text-slate-500 cursor-help" title={schematicNote}>
+            ⓘ
+          </span>
+        )}
       </div>
     </div>
   );

@@ -139,14 +139,6 @@
   text-shadow: 0 0 3px #050912;
   pointer-events: none;
 }
-.storm-storm-label {
-  transform: translate(-50%, -50%);
-  white-space: nowrap;
-  color: #f87171;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
-  text-shadow: 0 0 3px #050912;
-}
 .storm-crew-pin {
   transform: translate(-50%, -50%);
   white-space: nowrap;

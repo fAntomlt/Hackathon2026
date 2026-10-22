@@ -564,6 +564,13 @@ function toIncident(index: DatasetIndex, d: DetectedIncident, cursor: number): I
   });
 
   const customers = index.meterCount.get(d.assetId) ?? meters.size;
+  let threePhase = 0;
+  let meterTotal = 0;
+  transformersUnder(index, d.assetId).forEach(trId => {
+    const t = index.transformers.get(trId)!;
+    threePhase += t.meterTypes['Three-phase'] ?? 0;
+    meterTotal += t.meters;
+  });
   const durationMinutes = Math.max(1, Math.round(((restored ? d.restoredAt! : cursor) - d.start) / MINUTE));
   const hazard = complaints.some(c => HAZARD_SUBTOPICS.has(c.subTopic));
 
@@ -593,19 +600,16 @@ function toIncident(index: DatasetIndex, d: DetectedIncident, cursor: number): I
     .filter(Boolean)
     .join(', ');
 
-  const complaintSummary = complaints.length
-    ? `${complaints.length} klientų kreipiniai (${[...new Set(complaints.map(c => c.subTopic))].join(', ')})`
-    : 'klientų kreipinių nėra';
   const telemetryEvidence =
     d.kind === 'TELEMETRY'
-      ? `${meters.size} skaitikliai po ${transformers.size} transformatoriais ${formatClock(d.start)}–${formatClock(d.lastSignal)} ` +
-        `perdavė ${counts.POWER_DOWN ?? 0} „Power Down“ ir ${counts.VOLTAGE_MISSING ?? 0} „Voltage missing“ signalus; ${complaintSummary}.`
-      : `Skaitiklių signalų nėra; gedimas nustatytas iš klientų pranešimų: ${complaintSummary}.`;
+      ? `${meters.size} skaitikl. / ${transformers.size} TR, ${formatClock(d.start)}–${formatClock(d.lastSignal)}: ` +
+        `${counts.POWER_DOWN ?? 0} Power Down, ${counts.VOLTAGE_MISSING ?? 0} Voltage missing.`
+      : `Skaitiklių signalų nėra.`;
   const restorationEvidence = !restored
     ? ''
     : d.kind === 'TELEMETRY'
-    ? ` Tiekimas atstatytas ${formatClock(d.restoredAt!)} (${d.restoreSignals.powerUp} „Power Up“, ${d.restoreSignals.voltageNormal} „Voltage normal“).`
-    : ` Visi kreipiniai įvykdyti iki ${formatClock(d.restoredAt!)}.`;
+    ? ` Atstatyta ${formatClock(d.restoredAt!)} (${d.restoreSignals.powerUp + d.restoreSignals.voltageNormal} sign.).`
+    : ` Kreipiniai įvykdyti iki ${formatClock(d.restoredAt!)}.`;
 
   const recommendedAction = hazard
     ? 'Pavojinga situacija (nutrūkęs laidas): skubiai siųsti brigadą, atjungti ir įžeminti liniją, aptverti vietą.'
@@ -649,6 +653,7 @@ function toIncident(index: DatasetIndex, d: DetectedIncident, cursor: number): I
       (hazard ? ' Gautas pranešimas apie nutrūkusį laidą.' : ''),
     restorationEffortHours: effort,
     customerComplaints: complaints,
+    threePhaseShare: meterTotal ? threePhase / meterTotal : undefined,
   };
 }
 

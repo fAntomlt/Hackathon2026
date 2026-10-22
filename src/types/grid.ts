@@ -159,7 +159,10 @@ export interface Incident {
   explanation?: string;
   restorationEffortHours: number;
   consumerCategory?: 'I KATEGORIJA' | 'II KATEGORIJA' | 'III KATEGORIJA';
+  // Priority model result (src/engine/priorityModel.ts)
+  priority?: import('../engine/priorityModel').PriorityAssessment;
   // Excel data mode only
+  threePhaseShare?: number; // share of three-phase (business) meters under the asset
   detectionSource?: 'TELEMETRY' | 'COMPLAINTS';
   restoredAt?: string;
   customerComplaints?: CustomerComplaint[];

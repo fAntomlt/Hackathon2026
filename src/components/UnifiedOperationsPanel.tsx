@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   Incident,
-  PriorityWeights,
   Crew,
   Contractor,
   InspectionAct,
@@ -30,15 +29,18 @@ import {
   Sliders,
   RotateCcw,
 } from 'lucide-react';
-import { recommendBestCrew, DEFAULT_PRIORITY_WEIGHTS } from '../engine/priorityEngine';
+import { recommendBestCrew } from '../engine/priorityEngine';
+import { PriorityClass, PriorityModelConfig } from '../engine/priorityModel';
+import { PriorityBadge, PriorityDetails, PrioritySummary, PriorityWeightsEditor } from './PriorityModelViews';
 import { InspectionActModal } from './InspectionActModal';
 
 interface UnifiedOperationsPanelProps {
   incidents: Incident[];
   selectedIncident: Incident | null;
   onSelectIncident: (incident: Incident) => void;
-  weights: PriorityWeights;
-  onUpdateWeights: (weights: PriorityWeights) => void;
+  priorityModel: PriorityModelConfig;
+  excelPriorityModel: PriorityModelConfig;
+  onUpdatePriorityModel: (model: PriorityModelConfig) => void;
   crews: Crew[];
   contractors: Contractor[];
   onDispatchInspection: (incidentId: string, crewId: string) => void;
@@ -54,8 +56,9 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
   incidents,
   selectedIncident,
   onSelectIncident,
-  weights,
-  onUpdateWeights,
+  priorityModel,
+  excelPriorityModel,
+  onUpdatePriorityModel,
   crews,
   contractors,
   onDispatchInspection,
@@ -67,6 +70,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
   kpis,
 }) => {
   const [activeTab, setActiveTab] = useState<'priority' | 'resources' | 'ai'>('priority');
+  const [classFilter, setClassFilter] = useState<PriorityClass | null>(null);
   const [resourceSubTab, setResourceSubTab] = useState<'crews' | 'contractors'>('crews');
   const [crewFilter, setCrewFilter] = useState<'ALL' | 'AVAILABLE' | 'BUSY'>('ALL');
   const [expandedCrewId, setExpandedCrewId] = useState<string | null>(null);
@@ -103,7 +107,11 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
         body: JSON.stringify({
           incident: inc,
           allIncidents: incidents,
-          weights,
+          // Weight names the AI endpoint understands (percent)
+          weights: {
+            customerWeight: Math.round((priorityModel.criteria.find(c => c.key === 'customers')?.weight ?? 0) * 100),
+            criticalWeight: Math.round((priorityModel.criteria.find(c => c.key === 'critical')?.weight ?? 0) * 100),
+          },
           telemetryContext: inc.telemetryEvidence,
         }),
       });
@@ -202,9 +210,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
           {/* Top Bar: Priorities header & Weights Config Toggle */}
           <div className="flex items-center justify-between pb-1 border-b border-slate-800">
-            <span className="text-[10px] uppercase font-bold text-slate-400">
-              Atstatymo prioritetai (MCDA)
-            </span>
+            <PrioritySummary incidents={incidents} filter={classFilter} onFilter={setClassFilter} />
             <button
               onClick={() => setIsWeightsConfigOpen(!isWeightsConfigOpen)}
               className={`px-2 py-0.5 rounded text-[10px] font-mono flex items-center gap-1 border transition-colors ${
@@ -212,104 +218,16 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                   ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold'
                   : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'
               }`}
-              title="Keisti MCDA prioriteto svorius"
+              title="Keisti prioritetų modelio svorius"
             >
               <Sliders className="w-3 h-3" />
               <span>Svoriai</span>
             </button>
           </div>
 
-          {/* Interactive Weights Configuration Drawer */}
+          {/* Priority model weights (Storm_AI_Commander_prioritetu_modelis.xlsx) */}
           {isWeightsConfigOpen && (
-            <div className="p-3 rounded-xl bg-[#0b1220] border border-amber-500/40 space-y-2.5 text-[10px] font-mono animate-fadeIn">
-              <div className="flex items-center justify-between text-slate-200 font-bold">
-                <span>MCDA svorių reguliavimas:</span>
-                <button
-                  onClick={() => onUpdateWeights(DEFAULT_PRIORITY_WEIGHTS)}
-                  className="text-amber-400 hover:text-amber-300 flex items-center gap-1 text-[10px]"
-                  title="Atstatyti numatytuosius svorius"
-                >
-                  <RotateCcw className="w-3 h-3" /> Atstatyti
-                </button>
-              </div>
-
-              <div className="space-y-2 font-sans text-[11px]">
-                <div>
-                  <div className="flex justify-between text-slate-300">
-                    <span>Vartotojų skaičius:</span>
-                    <span className="text-amber-300 font-bold font-mono">{weights.customerWeight}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="5"
-                    max="70"
-                    value={weights.customerWeight}
-                    onChange={e => onUpdateWeights({ ...weights, customerWeight: Number(e.target.value) })}
-                    className="w-full accent-amber-400 h-1 bg-slate-800 rounded cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-slate-300">
-                    <span>Kritinė infrastruktūra (Ligoninė ir kt.):</span>
-                    <span className="text-rose-300 font-bold font-mono">{weights.criticalWeight}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="5"
-                    max="70"
-                    value={weights.criticalWeight}
-                    onChange={e => onUpdateWeights({ ...weights, criticalWeight: Number(e.target.value) })}
-                    className="w-full accent-rose-400 h-1 bg-slate-800 rounded cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-slate-300">
-                    <span>Avarijos trukmė:</span>
-                    <span className="text-cyan-300 font-bold font-mono">{weights.durationWeight}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="50"
-                    value={weights.durationWeight}
-                    onChange={e => onUpdateWeights({ ...weights, durationWeight: Number(e.target.value) })}
-                    className="w-full accent-cyan-400 h-1 bg-slate-800 rounded cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-slate-300">
-                    <span>Remonto pastangos:</span>
-                    <span className="text-purple-300 font-bold font-mono">{weights.effortWeight}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="30"
-                    value={weights.effortWeight}
-                    onChange={e => onUpdateWeights({ ...weights, effortWeight: Number(e.target.value) })}
-                    className="w-full accent-purple-400 h-1 bg-slate-800 rounded cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-slate-300">
-                    <span>AI Patikimumas:</span>
-                    <span className="text-emerald-300 font-bold font-mono">{weights.confidenceWeight}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="30"
-                    value={weights.confidenceWeight}
-                    onChange={e => onUpdateWeights({ ...weights, confidenceWeight: Number(e.target.value) })}
-                    className="w-full accent-emerald-400 h-1 bg-slate-800 rounded cursor-pointer"
-                  />
-                </div>
-              </div>
-            </div>
+            <PriorityWeightsEditor model={priorityModel} excelModel={excelPriorityModel} onChange={onUpdatePriorityModel} />
           )}
 
           {incidents.length === 0 ? (
@@ -329,13 +247,11 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                     {/* Header line: Priority, Category, Status */}
                     <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                       <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-bold text-[11px]">
-                          PRIORITETAS #{currentIncident.rank}
-                        </span>
-                        <span className="text-slate-400 font-bold">{currentIncident.id}</span>
+                        <PriorityBadge priority={currentIncident.priority} className="text-[11px]" />
+                        <span className="text-slate-400 font-bold">#{currentIncident.rank}</span>
                       </div>
-                      <span className="text-amber-400 font-bold">
-                        Balas: {currentIncident.priorityScore}/100
+                      <span className="text-amber-400 font-bold" title="Prioriteto balas (0–100)">
+                        {currentIncident.priorityScore}
                       </span>
                     </div>
 
@@ -350,35 +266,36 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                       </div>
                     </div>
 
+                    {currentIncident.priority && <PriorityDetails priority={currentIncident.priority} />}
+
                     {/* Excel data mode: evidence and linked customer complaints */}
                     {currentIncident.detectionSource && (
                       <div className="p-2 rounded-lg bg-[#090f1b] border border-slate-800 space-y-1.5 text-[11px]">
                         <div className="flex items-center justify-between text-[10px] uppercase font-bold">
                           <span className="text-slate-400">
-                            {currentIncident.detectionSource === 'TELEMETRY' ? 'Skaitiklių duomenys' : 'Tik klientų kreipiniai'}
+                            {currentIncident.detectionSource === 'TELEMETRY' ? 'Skaitikliai' : 'Tik kreipiniai'}
                           </span>
-                          <span className="text-slate-500 font-mono normal-case">
-                            {currentIncident.firstDetectedTime} · {currentIncident.durationMinutes} min. · patikimumas {Math.round(currentIncident.confidence * 100)}%
+                          <span className="text-slate-500 font-mono normal-case" title="Pradžia · trukmė · patikimumas">
+                            {currentIncident.firstDetectedTime.slice(-5)} · {currentIncident.durationMinutes} min · {Math.round(currentIncident.confidence * 100)}%
                           </span>
                         </div>
                         <p className="font-sans text-slate-300 leading-snug">{currentIncident.telemetryEvidence}</p>
                         {(currentIncident.customerComplaints?.length ?? 0) > 0 && (
                           <div className="space-y-1 pt-1 border-t border-slate-800">
                             <div className="text-[10px] uppercase font-bold text-slate-400">
-                              Klientų kreipiniai ({currentIncident.customerComplaints!.length}):
+                              Kreipiniai ({currentIncident.customerComplaints!.length})
                             </div>
-                            {currentIncident.customerComplaints!.slice(0, 5).map(c => (
+                            {currentIncident.customerComplaints!.slice(0, 3).map(c => (
                               <div key={c.id} className="flex items-start justify-between gap-2 font-mono text-[10px]">
                                 <span className="text-slate-300">
                                   {c.registeredAt.slice(11, 16)} · {c.subTopic}
-                                  <span className="text-slate-500"> · {c.source}</span>
                                 </span>
                                 <span className={c.status === 'Įvykdyta' ? 'text-emerald-400' : 'text-amber-300'}>{c.status}</span>
                               </div>
                             ))}
-                            {currentIncident.customerComplaints!.length > 5 && (
+                            {currentIncident.customerComplaints!.length > 3 && (
                               <div className="text-[10px] text-slate-500 font-mono">
-                                ir dar {currentIncident.customerComplaints!.length - 5}…
+                                +{currentIncident.customerComplaints!.length - 3}
                               </div>
                             )}
                           </div>
@@ -388,15 +305,15 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
 
                     {/* Current Dispatch Status Pill */}
                     <div className="p-2 rounded-lg bg-[#090f1b] border border-slate-800 flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400">Dabartinis etapas:</span>
+                      <span className="text-slate-400">Etapas:</span>
                       <span className="font-bold text-amber-300">
-                        {status === 'Detected' && '1. Užregistruota (Reikalinga žvalgyba)'}
-                        {status === 'Inspection dispatched' && '2. Žvalgyba vietoje (Rengiamas aktas)'}
-                        {status === 'Act submitted' && '3. Gautas aktas (Laukia dispečerio sprendimo)'}
-                        {status === 'Assigned to Contractor' && `4. Vykdo Rangovas (${currentIncident.assignedContractorName})`}
-                        {status === 'Assigned to Brigade' && `4. Vykdo Vidinė brigada (${currentIncident.assignedCrewId})`}
-                        {status === 'Repair in progress' && '5. Vyksta remonto darbai'}
-                        {status === 'Restored' && '6. Galia atstatyta'}
+                        {status === 'Detected' && '1. Užregistruota'}
+                        {status === 'Inspection dispatched' && '2. Žvalgyba vietoje'}
+                        {status === 'Act submitted' && '3. Gautas aktas'}
+                        {status === 'Assigned to Contractor' && '4. Vykdo rangovas'}
+                        {status === 'Assigned to Brigade' && '4. Vykdo brigada'}
+                        {status === 'Repair in progress' && '5. Remontas'}
+                        {status === 'Restored' && '6. Atstatyta'}
                       </span>
                     </div>
 
@@ -425,18 +342,12 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                     <div className="p-3 rounded-xl bg-[#090f1b] border border-slate-700/80 space-y-2.5">
                       <div className="text-[10px] uppercase font-bold text-cyan-300 flex items-center gap-1.5">
                         <Zap className="w-3.5 h-3.5 text-cyan-400" />
-                        Dispečerio eiga: Žvalgyba → Aktas → Rangovas ar Brigada
+                        Dispečerio eiga
                       </div>
 
                       {/* STEP 1: Not yet inspected */}
                       {status === 'Detected' && (
                         <div className="space-y-2">
-                          <p className="text-[11px] font-sans text-slate-300 leading-normal">
-                            {currentIncident.detectionSource === 'COMPLAINTS'
-                              ? 'Gedimas nustatytas iš klientų kreipinių (skaitiklių signalų nėra).'
-                              : 'Gedimas užfiksuotas telemetrijos.'}{' '}
-                            Reikia išsiųsti operatyvinę brigadą įvertinti pažeidimų mąstą ir surašyti defektinį aktą.
-                          </p>
                           <button
                             onClick={() => {
                               if (bestCrew) onDispatchInspection(currentIncident.id, bestCrew.id);
@@ -444,7 +355,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                             className="w-full py-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition-colors"
                           >
                             <Search className="w-4 h-4" />
-                            Siųsti {bestCrew?.name || 'brigadą'} atlikti apžiūrą
+                            Siųsti {bestCrew?.callSign || 'brigadą'} apžiūrai
                           </button>
                         </div>
                       )}
@@ -454,14 +365,14 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                         <div className="space-y-2">
                           <div className="flex items-center gap-2 text-amber-300 text-[11px]">
                             <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
-                            <span>Brigada atvyko į vietą ir fiksuoja pažeidimus...</span>
+                            <span>Brigada vietoje, rengiamas aktas…</span>
                           </div>
                           <button
                             onClick={() => onSubmitInspectionAct(currentIncident.id)}
                             className="w-full py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow-md"
                           >
                             <FileText className="w-4 h-4" />
-                            Gauti ir atverti apžiūros aktą
+                            Gauti aktą
                           </button>
                         </div>
                       )}
@@ -489,7 +400,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                             className="w-full py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold flex items-center justify-center gap-1.5"
                           >
                             <FileText className="w-3.5 h-3.5 text-amber-400" />
-                            Atverti pilną apžiūros aktą
+                            Atverti aktą
                           </button>
 
                           {/* Decision Options */}
@@ -497,8 +408,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                             {/* Option A: Contractor */}
                             <div className="p-2 rounded-lg bg-[#0b1220] border border-amber-500/30 space-y-1.5">
                               <div className="flex items-center justify-between text-amber-400 font-bold text-[10px]">
-                                <span className="flex items-center gap-1"><Building className="w-3.5 h-3.5" /> Rangovas:</span>
-                                <span className="text-slate-400">SLA ir sunkiasvorė technika</span>
+                                <span className="flex items-center gap-1"><Building className="w-3.5 h-3.5" /> Rangovas</span>
                               </div>
                               <select
                                 value={selectedContractorForDecision}
@@ -516,15 +426,14 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                                 className="w-full py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors"
                               >
                                 <Building className="w-3.5 h-3.5" />
-                                Priskirti pasirinktam Rangovui
+                                Priskirti rangovui
                               </button>
                             </div>
 
                             {/* Option B: Internal Brigade */}
                             <div className="p-2 rounded-lg bg-[#0b1220] border border-cyan-500/30 space-y-1.5">
                               <div className="flex items-center justify-between text-cyan-400 font-bold text-[10px]">
-                                <span className="flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> Vidinė brigada:</span>
-                                <span className="text-slate-400">Operatyvinis komutavimas</span>
+                                <span className="flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> Vidinė brigada</span>
                               </div>
                               <select
                                 value={selectedBrigadeForDecision}
@@ -542,7 +451,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                                 className="w-full py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors"
                               >
                                 <Truck className="w-3.5 h-3.5" />
-                                Priskirti pasirinktai Brigadai
+                                Priskirti brigadai
                               </button>
                             </div>
                           </div>
@@ -556,9 +465,6 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                             Vykdytojas: <strong className="text-amber-300">
                               {currentIncident.assignedContractorName || currentIncident.assignedCrewId}
                             </strong>
-                            <div className="text-[10px] text-slate-400 mt-0.5">
-                              Remonto komanda vietoje šalina nuvirtusius medžius ir montuoja atramą.
-                            </div>
                           </div>
 
                           {status !== 'Repair in progress' ? (
@@ -567,7 +473,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                               className="w-full py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs flex items-center justify-center gap-1.5"
                             >
                               <Wrench className="w-3.5 h-3.5" />
-                              Fiksuoti darbų pradžią
+                              Pradėti darbus
                             </button>
                           ) : (
                             <button
@@ -575,7 +481,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                               className="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow-md"
                             >
                               <CheckCircle2 className="w-4 h-4" />
-                              Patvirtinti atstatymą ir įjungti įtampą
+                              Patvirtinti atstatymą
                             </button>
                           )}
                         </div>
@@ -586,7 +492,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                         <div className="space-y-2">
                           <div className="p-2 rounded bg-emerald-950/40 border border-emerald-800/80 text-emerald-300 text-center font-bold text-xs flex items-center justify-center gap-1.5">
                             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                            Galia atstatyta, linija veikia nominaliu režimu
+                            Galia atstatyta
                           </div>
                           {currentIncident.inspectionAct && (
                             <button
@@ -594,7 +500,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                               className="w-full py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-800 text-slate-300 border border-slate-700 text-[11px] flex items-center justify-center gap-1.5"
                             >
                               <FileText className="w-3.5 h-3.5 text-slate-400" />
-                              Peržiūrėti užbaigtą aktą ({currentIncident.inspectionAct.actNumber})
+                              Aktas {currentIncident.inspectionAct.actNumber}
                             </button>
                           )}
                         </div>
@@ -613,7 +519,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                         className="text-amber-400 hover:text-amber-300 flex items-center gap-1 text-[11px] transition-colors"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
-                        {isGeneratingAiBrief ? 'Generuojama Gemini analizė...' : 'Gauti AI dispečerio ataskaitą'}
+                        {isGeneratingAiBrief ? 'Generuojama…' : 'AI ataskaita'}
                       </button>
                     )}
                   </div>
@@ -623,9 +529,9 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
               {/* Other Incidents List */}
               <div className="space-y-1.5 pt-2">
                 <span className="text-slate-500 uppercase tracking-wider text-[10px]">
-                  Kiti aktyvūs gedimai ({incidents.length}):
+                  Gedimai ({classFilter ? `${classFilter}: ` : ''}{incidents.filter(i => !classFilter || i.priority?.priorityClass === classFilter).length})
                 </span>
-                {incidents.map(inc => {
+                {incidents.filter(i => !classFilter || i.priority?.priorityClass === classFilter).map(inc => {
                   const isSelected = currentIncident?.id === inc.id;
                   return (
                     <div
@@ -637,20 +543,19 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                           : 'bg-[#101828] border-slate-800/80 hover:bg-slate-800/50'
                       }`}
                     >
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-bold text-slate-200">
-                          #{inc.rank} · {inc.location}
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <PriorityBadge priority={inc.priority} />
+                          <span className="font-bold text-slate-200 truncate" title={`${inc.title} · ${inc.location}`}>
+                            {inc.title}
+                          </span>
                         </span>
-                        <span className={inc.status === 'Restored' ? 'text-emerald-400' : 'text-amber-400'}>
+                        <span className={`shrink-0 ${inc.status === 'Restored' ? 'text-emerald-400' : 'text-amber-400'}`}>
                           {inc.status === 'Restored' ? 'Atstatyta' : `${inc.affectedCustomers} vart.`}
                         </span>
                       </div>
-                      <div className="text-[10px] text-slate-400 font-sans truncate mt-0.5">
-                        {inc.title}
-                      </div>
-                      <div className="text-[10px] text-slate-500 font-mono mt-1 flex items-center justify-between">
-                        <span>ETA: {inc.restorationEta}</span>
-                        <span className="text-cyan-400">{inc.status}</span>
+                      <div className="text-[10px] text-slate-500 font-mono mt-0.5 truncate">
+                        {inc.region} · {inc.restorationEta}
                       </div>
                     </div>
                   );

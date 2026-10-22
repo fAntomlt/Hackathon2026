@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
 import { buildDataset } from './scripts/excel-dataset.mjs';
+import { loadPriorityModel } from './scripts/priority-model.mjs';
 
 dotenv.config();
 
@@ -53,6 +54,24 @@ app.get('/api/data/dataset', (_req, res) => {
   res.type('application/json').send(datasetJson);
 });
 
+// GET /api/data/priority-model – weights and P1–P4 thresholds from *prioritet*.xlsx
+let priorityModel: unknown = null;
+let priorityModelError = '';
+try {
+  priorityModel = loadPriorityModel().model;
+  console.log('Priority model loaded from Excel');
+} catch (err) {
+  priorityModelError = err instanceof Error ? err.message : String(err);
+  console.warn(`Priority model not loaded, the app uses built-in defaults: ${priorityModelError}`);
+}
+
+app.get('/api/data/priority-model', (_req, res) => {
+  if (!priorityModel) {
+    return res.status(404).json({ error: priorityModelError });
+  }
+  res.json(priorityModel);
+});
+
 // POST /api/ai/advisor-explain
 app.post('/api/ai/advisor-explain', async (req, res) => {
   const { incident, allIncidents, weights, telemetryContext } = req.body;
@@ -76,7 +95,7 @@ Incident Data:
 - Critical Facilities Affected: ${incident.criticalCustomersCount} (${(incident.criticalFacilities || []).map((f: any) => `${f.name} [${f.type}]`).join(', ') || 'None'})
 - Outage Duration: ${incident.durationMinutes || 42} minutes
 - Estimated Restoration Effort: ${incident.restorationEffortHours || 2.5} hours
-- Priority Score: ${incident.priorityScore} / 100 (Rank #${incident.rank})
+- Priority Score: ${incident.priorityScore} / 100 (Rank #${incident.rank}${incident.priority ? `, class ${incident.priority.priorityClass}${incident.priority.safetyEscalation ? ', URGENT SAFETY ESCALATION' : ''}; model action: ${incident.priority.action}` : ''})
 - Supporting Telemetry: ${telemetryContext || 'Synchronized Power Down signals across 14 downstream smart meters within 45-second window'}
 
 Provide a 3-part structured dispatcher briefing:

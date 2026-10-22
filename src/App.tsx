@@ -4,7 +4,6 @@ import {
   TopologyLink,
   Crew,
   Incident,
-  PriorityWeights,
   OperationalKPIs,
   SimulationStage,
 } from './types/grid';
@@ -16,9 +15,10 @@ import {
   generateDefaultInspectionAct,
 } from './data/lithuaniaGridData';
 import {
-  DEFAULT_PRIORITY_WEIGHTS,
-  rankIncidents,
-} from './engine/priorityEngine';
+  DEFAULT_PRIORITY_MODEL,
+  PriorityModelConfig,
+  prioritizeIncidents,
+} from './engine/priorityModel';
 import {
   getTelemetryForStage,
   getIncidentsForStage,
@@ -66,7 +66,9 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
 
   // Configuration Weights
-  const [weights, setWeights] = useState<PriorityWeights>(DEFAULT_PRIORITY_WEIGHTS);
+  // Priority model from Storm_AI_Commander_prioritetu_modelis.xlsx; `priorityModel` holds the dispatcher's weight edits
+  const [excelPriorityModel, setExcelPriorityModel] = useState<PriorityModelConfig>(DEFAULT_PRIORITY_MODEL);
+  const [priorityModel, setPriorityModel] = useState<PriorityModelConfig>(DEFAULT_PRIORITY_MODEL);
 
   // Primary Grid State
   const [nodes, setNodes] = useState<GridNode[]>(INITIAL_GRID_NODES);
@@ -144,7 +146,8 @@ export default function App() {
     setRawIncidents(incidents);
     setSelectedIncident(prev => {
       const same = prev && incidents.find(i => i.id === prev.id);
-      return same ?? incidents.find(i => i.status !== 'Restored') ?? incidents[0] ?? null;
+      // No selection yet: the effect below picks the highest-priority incident once ranked
+      return same ?? null;
     });
   }, [dataMode, datasetIndex, dayIncidents, cursorMs, incidentOverrides]);
 
@@ -203,11 +206,32 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentStage]);
 
-  // Recalculate ranked incidents whenever raw incidents or weights change.
-  // Data-mode incidents are small (tens of meters), so scale customers to the largest one instead of 2000.
+  // Load the priority model settings (falls back to the built-in copy of the workbook values)
+  useEffect(() => {
+    fetch('/api/data/priority-model')
+      .then(res => (res.ok ? (res.json() as Promise<PriorityModelConfig>) : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then(model => {
+        setExcelPriorityModel(model);
+        setPriorityModel(model);
+      })
+      .catch(err => console.warn('Priority model unavailable, using built-in defaults:', err));
+  }, []);
+
+  // Score and rank incidents with the priority model whenever incidents, crews or weights change
   const rankedIncidents = useMemo(() => {
-    return rankIncidents(rawIncidents, weights, dataMode === 'EXCEL' ? 1 : 2000);
-  }, [rawIncidents, weights, dataMode]);
+    const positions = new Map(nodes.map(n => [n.id, { lat: n.lat, lng: n.lng }]));
+    const activeByRegion = new Map<string, number>();
+    rawIncidents
+      .filter(i => i.status !== 'Restored' && i.status !== 'Closed')
+      .forEach(i => activeByRegion.set(i.region, (activeByRegion.get(i.region) ?? 0) + 1));
+    const customerReference = Math.max(
+      0,
+      ...nodes
+        .filter(n => n.type === 'FEEDER' || (n.type === 'SUBSTATION' && !n.voltageLevel.includes('110')))
+        .map(n => n.downstreamCustomerCount)
+    ) || 3000;
+    return prioritizeIncidents(rawIncidents, { crews, positions, activeByRegion, customerReference }, priorityModel);
+  }, [rawIncidents, crews, nodes, priorityModel]);
 
   // Data mode replay: advance the cursor 15 minutes every 1.5 s until the end of the day
   useEffect(() => {
@@ -299,6 +323,23 @@ export default function App() {
     }
     return getTelemetryForStage(currentStage);
   }, [currentStage, dataMode, datasetIndex, selectedDay, cursorMs]);
+
+  // Default selection: the top-priority active incident
+  useEffect(() => {
+    if (selectedIncident || rankedIncidents.length === 0) return;
+    setSelectedIncident(rankedIncidents.find(i => i.status !== 'Restored' && i.status !== 'Closed') ?? rankedIncidents[0]);
+  }, [rankedIncidents, selectedIncident]);
+
+  // Priority class of each active incident asset, for map emphasis
+  const priorityByAsset = useMemo(
+    () =>
+      new Map(
+        rankedIncidents
+          .filter(i => i.priority && i.status !== 'Restored' && i.status !== 'Closed')
+          .map(i => [i.assetId, i.priority!.priorityClass])
+      ),
+    [rankedIncidents]
+  );
 
   const activeIncidentAssetIds = useMemo(
     () => rankedIncidents.filter(i => i.status !== 'Restored' && i.status !== 'Closed').map(i => i.assetId),
@@ -497,6 +538,7 @@ export default function App() {
             highlightedIncidentAssetId={selectedIncident?.assetId}
             focusRequest={focusRequest}
             activeIncidentAssetIds={activeIncidentAssetIds}
+            priorityByAsset={priorityByAsset}
             regions={dataMode === 'EXCEL' ? datasetIndex?.dataset.regions : undefined}
             stormCenters={stormCenters}
             schematicNote={dataMode === 'EXCEL' ? 'Objektų vietos schematinės (duomenyse nėra koordinačių)' : undefined}
@@ -532,15 +574,14 @@ export default function App() {
                 (selectedIncident && rankedIncidents.find(i => i.id === selectedIncident.id)) ?? selectedIncident
               }
               onSelectIncident={inc => {
+                // Only fly to the fault; the asset inspector opens when an object is clicked on the map
                 setSelectedIncident(inc);
+                setSelectedAsset(null);
                 focusOnAsset(inc.assetId);
-                const matchingNode = nodes.find(n => n.id === inc.assetId);
-                if (matchingNode) {
-                  setSelectedAsset(matchingNode);
-                }
               }}
-              weights={weights}
-              onUpdateWeights={setWeights}
+              priorityModel={priorityModel}
+              excelPriorityModel={excelPriorityModel}
+              onUpdatePriorityModel={setPriorityModel}
               crews={crews}
               contractors={contractors}
               onDispatchInspection={handleDispatchInspection}

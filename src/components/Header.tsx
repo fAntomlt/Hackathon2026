@@ -83,9 +83,6 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="font-extrabold text-sm tracking-wide text-slate-100">
                 STORM <span className="text-amber-400">AI</span> COMMANDER
               </span>
-              <span className="text-slate-400 text-xs hidden md:inline">
-                · Elektros tinklo vėtros centras
-              </span>
             </div>
           </div>
         </div>
@@ -182,7 +179,7 @@ export const Header: React.FC<HeaderProps> = ({
           title="Atverti skaitiklių telemetrijos žurnalą"
         >
           <Activity className="w-3.5 h-3.5 text-cyan-400" />
-          <span className="hidden sm:inline">Telemetrija</span>
+          <span className="hidden 2xl:inline">Telemetrija</span>
         </button>
 
         <button
@@ -191,7 +188,7 @@ export const Header: React.FC<HeaderProps> = ({
           title="Įkelti CSV tinklo failą"
         >
           <UploadCloud className="w-3.5 h-3.5 text-amber-400" />
-          <span className="hidden sm:inline">Importuoti</span>
+          <span className="hidden 2xl:inline">Importuoti</span>
         </button>
       </div>
     </header>

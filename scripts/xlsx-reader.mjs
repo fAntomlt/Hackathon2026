@@ -35,8 +35,32 @@ function findEntry(files, suffix) {
   return Object.keys(files).find(name => name.replace(/^\//, '').toLowerCase() === suffix);
 }
 
-/** Returns the first worksheet as an array of objects keyed by the header row. */
-export function readFirstSheet(file) {
+// Package part path for a worksheet name, via xl/workbook.xml and its relationships.
+function sheetPartName(files, sheetName) {
+  const wbName = findEntry(files, 'xl/workbook.xml');
+  const relsName = findEntry(files, 'xl/_rels/workbook.xml.rels');
+  if (!wbName || !relsName) return null;
+  const workbook = strFromU8(files[wbName]);
+  const rels = strFromU8(files[relsName]);
+  for (const m of workbook.matchAll(/<(?:\w+:)?sheet\b([^>]*)\/?>/g)) {
+    const name = decodeXml(m[1].match(/\bname="([^"]*)"/)?.[1] ?? '');
+    if (name !== sheetName) continue;
+    const relId = m[1].match(/\br:id="([^"]*)"/)?.[1];
+    const rel = [...rels.matchAll(/<Relationship\b([^>]*)\/?>/g)].find(r => r[1].includes(`Id="${relId}"`));
+    const target = rel?.[1].match(/\bTarget="([^"]*)"/)?.[1];
+    if (!target) return null;
+    // Targets are either absolute ("/xl/worksheets/sheet2.xml") or relative to xl/ ("worksheets/sheet2.xml")
+    const part = (target.startsWith('/') ? target.slice(1) : `xl/${target}`).toLowerCase();
+    return findEntry(files, part) ?? null;
+  }
+  return null;
+}
+
+/**
+ * Returns a worksheet (the first one when no name is given) as rows of cell values,
+ * indexed by column (A = 0). Formula cells yield their cached result.
+ */
+export function readSheetRows(file, sheetName) {
   const files = unzipSync(new Uint8Array(fs.readFileSync(file)));
 
   const sharedStrings = [];
@@ -46,15 +70,17 @@ export function readFirstSheet(file) {
     for (const m of sst.matchAll(/<(?:\w+:)?si>([\s\S]*?)<\/(?:\w+:)?si>/g)) sharedStrings.push(textOf(m[1]));
   }
 
-  const sheetName =
-    findEntry(files, 'xl/worksheets/sheet1.xml') ??
-    Object.keys(files).find(name => /xl\/worksheets\/[^/]+\.xml$/i.test(name));
-  if (!sheetName) throw new Error(`${file}: no worksheet found`);
-  const sheet = strFromU8(files[sheetName]);
+  const part = sheetName
+    ? sheetPartName(files, sheetName)
+    : findEntry(files, 'xl/worksheets/sheet1.xml') ??
+      Object.keys(files).find(name => /xl\/worksheets\/[^/]+\.xml$/i.test(name));
+  if (!part) throw new Error(`${file}: worksheet ${sheetName ? `"${sheetName}" ` : ''}not found`);
+  const sheet = strFromU8(files[part]);
 
   const rows = [];
   for (const rowMatch of sheet.matchAll(/<(?:\w+:)?row\b[^>]*>([\s\S]*?)<\/(?:\w+:)?row>/g)) {
     const cells = [];
+    const rowNumber = Number(rowMatch[0].match(/\br="(\d+)"/)?.[1] ?? rows.length + 1);
     for (const c of rowMatch[1].matchAll(/<(?:\w+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g)) {
       const attrs = c[1];
       const body = c[2] ?? '';
@@ -69,10 +95,14 @@ export function readFirstSheet(file) {
       else if (raw !== undefined) value = Number(raw);
       cells[ref ? columnIndex(ref) : cells.length] = value;
     }
-    rows.push(cells);
+    rows[rowNumber - 1] = cells;
   }
+  return Array.from(rows, r => r ?? []);
+}
 
-  const [header = [], ...data] = rows;
+/** Returns the first worksheet as an array of objects keyed by the header row. */
+export function readFirstSheet(file) {
+  const [header = [], ...data] = readSheetRows(file);
   const keys = header.map(h => (h === null || h === undefined ? '' : String(h).trim()));
   return data
     .filter(r => r.some(v => v !== null && v !== undefined && v !== ''))
