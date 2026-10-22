@@ -162,7 +162,7 @@ export function withSyntheticNetwork(dataset: Dataset): Dataset {
         const trCount = 10 + Math.floor(r() * 9);
         for (let ti = 0; ti < trCount; ti++) {
           // Customers per TP (rural 10/0.4 kV substations serve a few dozen)
-          const meters = 20 + Math.floor(r() * 41);
+          const meters = 20 + Math.floor(r() * 38);
           const threePhase = Math.round(meters * (0.6 + r() * 0.35));
           transformers.push({
             id: `TR-SYN-${++serial}`,
@@ -463,9 +463,9 @@ export function withSyntheticStorm(dataset: Dataset): Dataset {
           const from = Math.floor(r() * trs.length * 0.5);
           outage(trs.slice(from), hit(), () => 2 + Math.floor(r() * 2), 0.3, region.name);
           // and single TPs upstream of it can fail too
-          trs.slice(0, from).forEach(tr => r() < 0.24 * intensity && outage([tr], hit() + 30 * MINUTE, () => 12 + Math.floor(r() * 20), 0.1, region.name));
+          trs.slice(0, from).forEach(tr => r() < 0.24 * intensity && outage([tr], hit() + 30 * MINUTE, () => 10 + Math.floor(r() * 17), 0.1, region.name));
         } else {
-          trs.forEach(tr => r() < 0.42 * intensity && outage([tr], hit(), () => 12 + Math.floor(r() * 20), 0.1, region.name));
+          trs.forEach(tr => r() < 0.42 * intensity && outage([tr], hit(), () => 10 + Math.floor(r() * 17), 0.1, region.name));
         }
       }
     }

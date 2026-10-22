@@ -20,7 +20,11 @@ let committed: Assignment[] = [];
 let peakPoints = 0;
 let peakCustomers = 0;
 let busyAtPeak = 0;
+let peakAt = 0;
+let lastPoints = 0;
+let lastAt = 0;
 let p1WaitingLong = 0;
+const p1Since = new Map<string, number>();
 const callSigns = new Map(crews.map(c => [c.id, c.callSign]));
 for (let cursor = startMs + 4 * 3600_000; cursor < startMs + 24 * 3600_000; cursor += 15 * 60_000) {
   const t0 = performance.now();
@@ -47,13 +51,24 @@ for (let cursor = startMs + 4 * 3600_000; cursor < startMs + 24 * 3600_000; curs
   const busy = new Set(sim.filter(a => a.decidedAt <= cursor && a.finishMs > cursor).map(a => a.crewId)).size;
   const cls = (c: string) => open.filter(i => prio.get(i.id) === c).length;
   const unassignedP1 = open.filter(i => prio.get(i.id) === 'P1' && !sim.some(a => a.taskId === i.id && a.decidedAt <= cursor)).length;
-  if (openPts > peakPoints) busyAtPeak = busy;
+  if (openPts > peakPoints) {
+    busyAtPeak = busy;
+    peakAt = cursor;
+  }
+  lastPoints = openPts;
+  lastAt = cursor;
   peakPoints = Math.max(peakPoints, openPts);
   peakCustomers = Math.max(peakCustomers, noPower);
-  // A P1 known for over an hour without a crew on the way
-  p1WaitingLong += open.filter(
-    i => prio.get(i.id) === 'P1' && !sim.some(a => a.taskId === i.id && a.decidedAt <= cursor) && cursor - parseLocal(i.firstDetectedTime.replace(' ', 'T') + ':00') > 3600_000
-  ).length;
+  // A P1 (since it became P1) without a crew on the way for over 3 hours (the soonest crew may be busy that long)
+  for (const i of open) {
+    if (prio.get(i.id) !== 'P1' || sim.some(a => a.taskId === i.id && a.decidedAt <= cursor)) {
+      p1Since.delete(i.id);
+      continue;
+    }
+    const since = p1Since.get(i.id) ?? cursor;
+    p1Since.set(i.id, since);
+    if (cursor - since > 3 * 3600_000) p1WaitingLong++;
+  }
   if (new Date(cursor).getMinutes() === 0)
     console.log(
       new Date(cursor).toTimeString().slice(0, 5),
@@ -71,7 +86,11 @@ check(`peak open fault points ~30k (${peakPoints})`, peakPoints >= 25000 && peak
 check(`peak customers without power up to 500k (${peakCustomers})`, peakCustomers > 350000 && peakCustomers <= 500000);
 const outside = [...new Set(day.detected.map(d => index.regions.get(index.substations.get(index.feeders.get(index.transformers.get(d.assetId)?.feederId ?? d.assetId)?.substationId ?? d.assetId)?.regionId ?? '')?.name ?? '').filter(n => !STORM_COUNTIES.includes(countyOf(n) ?? '')))];
 check(`storm only in ${STORM_COUNTIES.join(', ')} counties (outside: ${outside.join(', ') || 'none'})`, outside.length === 0);
+// Points cleared per day after the peak (new damage has stopped by then) → days to clear the storm
+const perDay = ((peakPoints - lastPoints) / Math.max(1, lastAt - peakAt)) * 24 * 3600_000;
+const days = peakPoints / Math.max(1, perDay);
+check(`clearing the storm takes about a week (${Math.round(perDay)} points/day → ~${days.toFixed(1)} days)`, days >= 5 && days <= 9);
 check(`~150 crews (${crews.length})`, crews.length >= 140 && crews.length <= 170);
 check(`all crews busy at the peak (${busyAtPeak})`, busyAtPeak === crews.length);
-check(`no P1 waits over an hour for a crew (${p1WaitingLong})`, p1WaitingLong === 0);
+check(`no P1 waits over 3 hours for a crew (${p1WaitingLong})`, p1WaitingLong === 0);
 if (failures) process.exit(1);

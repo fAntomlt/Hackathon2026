@@ -27,6 +27,7 @@ export interface DispatchTask {
   score: number;
   workMinutes: number; // repair and check of the incident's points
   inspectMinutes: number; // supply already back: on-site check only
+  accessMinutes: number; // getting to the site past fallen trees (clearing the road, walking the line)
   telemetryRestoredAt: number | null;
   closed?: boolean; // closed without a crew (e.g. by the dispatcher): never dispatched
 }
@@ -57,23 +58,32 @@ export interface CrewOverride {
   excluded: string[];
 }
 
+// Mass storm conditions: roads blocked by fallen trees, so driving is slow and every site takes
+// extra time to reach; repairs mean clearing trees off the lines first. Tuned so that a storm of
+// ~30,000 fault points takes about a week to clear with ~150 crews.
 const ROAD_FACTOR = 1.3;
-const SPEED_KMH = 50;
+const SPEED_KMH = 30;
+/** Repair work in storm conditions vs. a normal day (tree clearing, damaged poles). */
+const STORM_WORK_FACTOR = 2.6;
 const MINUTE = 60_000;
 /** Another crew arriving this much sooner gets the job instead. */
 const HANDOVER_MINUTES = 45;
 /** P1 jobs checked for a sooner crew before taking the next job in order. */
 const HANDOVER_TRIES = 12;
 /** A P1 waiting longer than this is taken by the next free crew, wherever it is. */
-const P1_MAX_WAIT_MS = 30 * MINUTE;
+const P1_MAX_WAIT_MS = 2 * 60 * MINUTE;
 /**
  * Crews work in their own area: a P2–P4 job is taken only within this drive, which grows the longer
  * the job waits (half its waiting time, up to MAX_REACH), so idle areas help overloaded ones.
  */
-const BASE_REACH_MIN = 60;
-const MAX_REACH_MIN = 240;
+const BASE_REACH_MIN = 90;
+const MAX_REACH_MIN = 360;
 /** A crew with nothing in reach checks again after this long. */
 const RECHECK_MS = 15 * MINUTE;
+
+/** Drive in storm conditions (minutes), for showing crews' travel times consistently with the dispatch. */
+export const stormTravelMinutes = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) =>
+  Math.round(((haversineKm(a, b) * ROAD_FACTOR) / SPEED_KMH) * 60);
 
 const travelMs = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) =>
   Math.round(((haversineKm(a, b) * ROAD_FACTOR) / SPEED_KMH) * 60) * MINUTE;
@@ -128,7 +138,7 @@ export function simulateDispatch(input: SimulationInput): Assignment[] {
   };
 
   const assign = (s: (typeof state)[number], task: DispatchTask, t: number, manual: boolean) => {
-    const arriveMs = t + travelMs(s.pos, task);
+    const arriveMs = t + travelMs(s.pos, task) + task.accessMinutes * MINUTE;
     const inspectionOnly = task.telemetryRestoredAt !== null && task.telemetryRestoredAt <= arriveMs;
     const finishMs = arriveMs + (inspectionOnly ? task.inspectMinutes : task.workMinutes) * MINUTE;
     result.push({ crewId: s.crew.id, taskId: task.id, decidedAt: t, arriveMs, finishMs, from: s.pos, to: { lat: task.lat, lng: task.lng }, inspectionOnly, manual });
@@ -185,15 +195,13 @@ export function simulateDispatch(input: SimulationInput): Assignment[] {
         const db = dist2(pos, b);
         return db < da || (db === da && b.score > a.score) ? b : a;
       });
-    let pick: DispatchTask | undefined;
-    // A P1 goes to whichever crew gets there soonest
+    // A P1 already waiting too long goes to the first crew that is free (longest-waiting first)
+    let pick: DispatchTask | undefined = byClass[0]
+      .filter(task => t - task.detectedAt > P1_MAX_WAIT_MS)
+      .reduce<DispatchTask | undefined>((a, b) => (!a || b.detectedAt < a.detectedAt ? b : a), undefined);
+    // Otherwise a P1 goes to whichever crew gets there soonest
     const p1 = byClass[0].map(task => ({ task, d: dist2(pos, task) })).sort((a, b) => a.d - b.d);
-    for (const { task } of p1.slice(0, HANDOVER_TRIES)) {
-      // A P1 already waiting too long goes to the first crew that is free
-      if (t - task.detectedAt > P1_MAX_WAIT_MS) {
-        pick = task;
-        break;
-      }
+    for (const { task } of pick ? [] : p1.slice(0, HANDOVER_TRIES)) {
       const mine = t + travelMs(pos, task);
       let best = Infinity;
       for (const other of state) {
@@ -217,6 +225,14 @@ export function simulateDispatch(input: SimulationInput): Assignment[] {
 
 const CLASS_RANK: Record<string, number> = { P1: 0, P2: 1, P3: 2, P4: 3 };
 
+/** 30–190 min to reach the site (stable per asset); lines and substations have more to clear. */
+function accessMinutes(inc: Incident): number {
+  let h = 2166136261;
+  for (let i = 0; i < inc.assetId.length; i++) h = Math.imul(h ^ inc.assetId.charCodeAt(i), 16777619);
+  const spread = ((h >>> 0) % 1000) / 1000;
+  return Math.round(30 + spread * 130 + (inc.assetType === 'TRANSFORMER' ? 0 : 30));
+}
+
 /** The job of fixing an incident: repair of its primary point plus a check of each other point. */
 export function taskFromIncident(inc: Incident, pos: { lat: number; lng: number }, detectedAt: number, closed = false): DispatchTask {
   const points = inc.faultPoints ?? [];
@@ -231,8 +247,10 @@ export function taskFromIncident(inc: Incident, pos: { lat: number; lng: number 
     detectedAt,
     classRank: CLASS_RANK[inc.priority?.priorityClass ?? 'P4'],
     score: inc.priorityScore,
-    workMinutes: repair + Math.min(60, grid * 4) + Math.min(20, customers),
-    inspectMinutes: 20 + Math.min(30, grid * 2),
+    workMinutes: Math.round(repair * STORM_WORK_FACTOR) + Math.min(240, grid * 15) + Math.min(60, customers * 3),
+    // Supply already back: the crew still walks the line and checks every point
+    inspectMinutes: 60 + Math.min(180, grid * 8) + Math.min(30, customers),
+    accessMinutes: accessMinutes(inc),
     telemetryRestoredAt: inc.restoredAt ? new Date(inc.restoredAt).getTime() : null,
     closed,
   };

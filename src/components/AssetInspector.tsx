@@ -201,7 +201,7 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
                 </div>
               );
             })}
-            <div className="text-[9.5px] text-slate-500">Atstumas keliu apytikslis (tiesi linija × 1,3), greitis 50 km/h.</div>
+            <div className="text-[9.5px] text-slate-500">Atstumas keliu apytikslis (tiesi linija × 1,3). Laikas – važiavimas iki vietos (audros metu lėčiau, be privažiavimo pro išvirtusius medžius).</div>
           </div>
         )}
 

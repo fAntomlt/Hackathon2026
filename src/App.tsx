@@ -52,7 +52,7 @@ import {
   withSyntheticNetwork,
   withSyntheticStorm,
 } from './engine/syntheticData';
-import { Assignment, CrewOverride, applyDispatch, simulateDispatch, taskFromIncident } from './engine/dispatchSimulation';
+import { Assignment, CrewOverride, applyDispatch, simulateDispatch, stormTravelMinutes, taskFromIncident } from './engine/dispatchSimulation';
 import { MapComplaintPoint } from './components/LithuaniaMap';
 import { FieldReport, FieldStatus, applyClosure, isIncidentClosed } from './engine/faultClosure';
 import { CrewPlan, formatClockMs, formatDuration, nearestCrews, optimizeOrder, planRoute, soonestCrews } from './engine/crewRouting';
@@ -907,7 +907,9 @@ export default function App() {
         const job = currentJob(crew.id);
         return job ? { at: job.finishMs, from: job.to } : { at: cursorMs, from: crew };
       },
-      cursorMs
+      cursorMs,
+      3,
+      stormTravelMinutes
     );
   };
   const planCrewToIncident = (crewId: string, incidentId: string) => {

@@ -75,13 +75,15 @@ export function soonestCrews(
   crews: Crew[],
   freeAt: (crew: Crew) => { at: number; from: { lat: number; lng: number } },
   nowMs: number,
-  limit = 3
+  limit = 3,
+  // Drive time (minutes); defaults to normal road conditions
+  travel: (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => number = travelMinutes
 ): CrewDistance[] {
   return rankByDistance(pos, crews)
     .map(c => {
       const free = freeAt(c.crew);
-      const arrive = Math.max(free.at, nowMs) + travelMinutes(free.from, pos) * MINUTE;
-      return { ...c, arrive, freeLabel: free.at > nowMs ? `laisva nuo ${formatClockMs(free.at)}` : 'laisva' };
+      const arrive = Math.max(free.at, nowMs) + travel(free.from, pos) * MINUTE;
+      return { ...c, travelMinutes: travel(c.crew, pos), arrive, freeLabel: free.at > nowMs ? `laisva nuo ${formatClockMs(free.at)}` : 'laisva' };
     })
     .sort((a, b) => a.arrive - b.arrive)
     .slice(0, limit)
