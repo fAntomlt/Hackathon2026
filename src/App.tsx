@@ -34,6 +34,7 @@ import {
   incidentsAtCursor,
   peakTime,
   buildGrid,
+  parseLocal,
   telemetryUntil,
 } from './engine/datasetEngine';
 import { Header, DataMode, DemoStageControls } from './components/Header';
@@ -49,10 +50,12 @@ import {
   withSyntheticComplaints,
   withSyntheticCriticalFacilities,
   withSyntheticNetwork,
+  withSyntheticStorm,
 } from './engine/syntheticData';
+import { Assignment, CrewOverride, applyDispatch, simulateDispatch, taskFromIncident } from './engine/dispatchSimulation';
 import { MapComplaintPoint } from './components/LithuaniaMap';
 import { FieldReport, FieldStatus, applyClosure, isIncidentClosed } from './engine/faultClosure';
-import { CrewPlan, formatClockMs, formatDuration, nearestCrews, optimizeOrder, planRoute } from './engine/crewRouting';
+import { CrewPlan, formatClockMs, formatDuration, nearestCrews, optimizeOrder, planRoute, soonestCrews } from './engine/crewRouting';
 import { UnifiedOperationsPanel } from './components/UnifiedOperationsPanel';
 import { AssetInspector } from './components/AssetInspector';
 import { DataImportModal } from './components/DataImportModal';
@@ -71,20 +74,30 @@ export default function App() {
       rawDataset
         ? buildDatasetIndex(
             useSynthetic
-              ? withSyntheticCriticalFacilities(withSyntheticNetwork(withSyntheticComplaints(rawDataset)))
+              ? withSyntheticStorm(withSyntheticCriticalFacilities(withSyntheticNetwork(withSyntheticComplaints(rawDataset))))
               : rawDataset
           )
         : null,
     [rawDataset, useSynthetic]
   );
-  // Crews in data mode: the five base crews, plus one or two per region when synthetic data is on
+  // Crews in data mode: the five base crews, plus ESO and contractor crews in every region when synthetic data is on
   const dataModeCrews = (dataset: Dataset | null = rawDataset, synthetic = useSynthetic): Crew[] =>
     synthetic && dataset ? [...INITIAL_CREWS, ...syntheticCrews(dataset)] : INITIAL_CREWS;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const baseCrews = useMemo(() => dataModeCrews(), [rawDataset, useSynthetic]);
   const [datasetError, setDatasetError] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [cursorMs, setCursorMs] = useState<number>(0);
   // Dispatcher actions in data mode, re-applied whenever incidents are recomputed for a new cursor time
   const [incidentOverrides, setIncidentOverrides] = useState<Record<string, Partial<Incident>>>({});
+  // Automatic dispatch (data mode): crews work through the queue P1 → P2 → P3 on their own; the
+  // dispatcher can change any crew's plan. Decisions made up to the replay time are kept.
+  const [autoDispatch, setAutoDispatch] = useState(true);
+  // Committed decisions live in a ref updated with each simulation run (no extra render per step);
+  // `dispatchEpoch` restarts the dispatch (new day, mode switch, …)
+  const dispatchLog = React.useRef<Assignment[]>([]);
+  const [dispatchEpoch, setDispatchEpoch] = useState(0);
+  const [crewOverrides, setCrewOverrides] = useState<Record<string, CrewOverride>>({});
 
   // Crew routes: dispatched routes, the route being built on the map, and the crew whose card is open
   const [crewRoutes, setCrewRoutes] = useState<Record<string, { incidentIds: string[]; startedAt: number }>>({});
@@ -119,11 +132,11 @@ export default function App() {
   const [priorityModel, setPriorityModel] = useState<PriorityModelConfig>(DEFAULT_PRIORITY_MODEL);
 
   // Primary Grid State
-  const [nodes, setNodes] = useState<GridNode[]>(INITIAL_GRID_NODES);
-  const [links, setLinks] = useState<TopologyLink[]>(INITIAL_TOPOLOGY_LINKS);
+  const [demoNodes, setNodes] = useState<GridNode[]>(INITIAL_GRID_NODES);
+  const [demoLinks, setLinks] = useState<TopologyLink[]>(INITIAL_TOPOLOGY_LINKS);
   const [crews, setCrews] = useState<Crew[]>(INITIAL_CREWS);
   const [contractors, setContractors] = useState<Contractor[]>(INITIAL_CONTRACTORS);
-  const [rawIncidents, setRawIncidents] = useState<Incident[]>([]);
+  const [demoIncidents, setRawIncidents] = useState<Incident[]>([]);
 
   // Selection State
   const [selectedAsset, setSelectedAsset] = useState<GridNode | null>(null);
@@ -144,14 +157,7 @@ export default function App() {
         return res.json() as Promise<Dataset>;
       })
       .then(dataset => {
-        const index = buildDatasetIndex(dataset);
         setRawDataset(dataset);
-        // Start on the day with the most outage signals (the storm), at its busiest moment
-        const busiest = [...index.days].sort((a, b) => b.outageSignals - a.outageSignals)[0];
-        if (busiest) {
-          setSelectedDate(busiest.date);
-          setCursorMs(peakTime(detectDayIncidents(index, busiest)));
-        }
         setCrews(dataModeCrews(dataset));
         setDataMode('EXCEL');
       })
@@ -160,6 +166,16 @@ export default function App() {
         setDatasetError(err instanceof Error ? err.message : String(err));
       });
   }, []);
+
+  // Start on the day with the most outage signals (the storm), at its busiest moment
+  useEffect(() => {
+    if (!datasetIndex || selectedDate) return;
+    const busiest = [...datasetIndex.days].sort((a, b) => b.outageSignals - a.outageSignals)[0];
+    if (busiest) {
+      setSelectedDate(busiest.date);
+      setCursorMs(peakTime(detectDayIncidents(datasetIndex, busiest)));
+    }
+  }, [datasetIndex, selectedDate]);
 
   const selectedDay = useMemo(
     () => datasetIndex?.days.find(d => d.date === selectedDate) ?? null,
@@ -171,22 +187,22 @@ export default function App() {
     [datasetIndex, selectedDay]
   );
 
-  // Data mode: recompute incidents + map for the replay cursor, keeping dispatcher actions
-  useEffect(() => {
-    if (dataMode !== 'EXCEL' || !datasetIndex || !dayIncidents) return;
-    const incidents = incidentsAtCursor(datasetIndex, dayIncidents, cursorMs).map(inc => {
+  // Data mode: incidents at the replay cursor, keeping dispatcher actions (computed during render,
+  // so one cursor step is one render pass)
+  const dataIncidents = useMemo(() => {
+    if (dataMode !== 'EXCEL' || !datasetIndex || !dayIncidents) return null;
+    return incidentsAtCursor(datasetIndex, dayIncidents, cursorMs).map(inc => {
       const override = incidentOverrides[inc.id];
       if (!override) return inc;
       // Restoration seen in the meter data wins over a stale dispatcher status
       return inc.status === 'Restored' ? { ...inc, ...override, status: inc.status, restorationEta: inc.restorationEta } : { ...inc, ...override };
     });
-    setRawIncidents(incidents);
-    setSelectedIncident(prev => {
-      const same = prev && incidents.find(i => i.id === prev.id);
-      // No selection yet: the effect below picks the highest-priority incident once ranked
-      return same ?? null;
-    });
   }, [dataMode, datasetIndex, dayIncidents, cursorMs, incidentOverrides]);
+  const rawIncidents = dataIncidents ?? demoIncidents;
+  // A selected incident that doesn't exist at this time is dropped (the top one is picked again)
+  useEffect(() => {
+    if (dataIncidents) setSelectedIncident(prev => (prev && dataIncidents.some(i => i.id === prev.id) ? prev : null));
+  }, [dataIncidents]);
 
 
   // Fault closure rules: an incident is closed only when each of its fault points is
@@ -208,12 +224,6 @@ export default function App() {
     const primary = inc?.faultPoints?.find(p => p.role === 'PRIMARY');
     if (primary) reportField(primary.id, 'FIXED', by);
   };
-  useEffect(() => {
-    if (dataMode !== 'EXCEL' || !datasetIndex) return;
-    const grid = buildGrid(datasetIndex, closedIncidents);
-    setNodes(grid.nodes);
-    setLinks(grid.links);
-  }, [dataMode, datasetIndex, closedIncidents]);
 
   const handleDataModeChange = (mode: DataMode) => {
     if (mode === dataMode) return;
@@ -278,28 +288,151 @@ export default function App() {
   }, []);
 
   // Score and rank incidents with the priority model whenever incidents, crews or weights change
-  const assetPositions = useMemo(() => new Map(nodes.map(n => [n.id, { lat: n.lat, lng: n.lng }])), [nodes]);
+  // In data mode positions and network size come from the dataset, so scoring doesn't depend on the
+  // map state (which itself follows the dispatch result)
+  const isData = dataMode === 'EXCEL' && Boolean(datasetIndex);
+  const assetPositions = useMemo<Map<string, { lat: number; lng: number }>>(
+    () => (isData ? datasetIndex!.positions : new Map(demoNodes.map((n: GridNode) => [n.id, { lat: n.lat, lng: n.lng }]))),
+    [isData, datasetIndex, demoNodes]
+  );
+  const customerReference = useMemo(() => {
+    const sizes = isData
+      ? [...datasetIndex!.feeders.keys(), ...datasetIndex!.substations.keys()].map(id => datasetIndex!.meterCount.get(id) ?? 0)
+      : demoNodes.filter(n => n.type === 'FEEDER' || (n.type === 'SUBSTATION' && !n.voltageLevel.includes('110'))).map(n => n.downstreamCustomerCount);
+    return Math.max(0, ...sizes) || 3000;
+  }, [isData, datasetIndex, demoNodes]);
+  const autoActive = isData && autoDispatch;
   const scoredIncidents = useMemo(() => {
-    const positions = assetPositions;
     const activeByRegion = new Map<string, number>();
     closedIncidents
       .filter(i => !isIncidentClosed(i))
       .forEach(i => activeByRegion.set(i.region, (activeByRegion.get(i.region) ?? 0) + 1));
-    const customerReference = Math.max(
-      0,
-      ...nodes
-        .filter(n => n.type === 'FEEDER' || (n.type === 'SUBSTATION' && !n.voltageLevel.includes('110')))
-        .map(n => n.downstreamCustomerCount)
-    ) || 3000;
-    return prioritizeIncidents(closedIncidents, { crews, positions, activeByRegion, customerReference }, priorityModel);
-  }, [closedIncidents, crews, nodes, assetPositions, priorityModel]);
+    // With automatic dispatch crew availability is scored from the crews' bases (all crews are always busy)
+    const scoringCrews = autoActive ? baseCrews : crews;
+    return prioritizeIncidents(closedIncidents, { crews: scoringCrews, positions: assetPositions, activeByRegion, customerReference }, priorityModel);
+  }, [closedIncidents, crews, baseCrews, autoActive, assetPositions, customerReference, priorityModel]);
+
+  // ---- Automatic dispatch ----
+  const nowMs = dataMode === 'EXCEL' ? cursorMs : demoNow;
+  const dispatchTasks = useMemo(
+    () =>
+      autoActive
+        ? scoredIncidents
+            .filter(i => assetPositions.has(i.assetId))
+            .map(i => taskFromIncident(i, assetPositions.get(i.assetId)!, parseLocal(`${i.firstDetectedTime.replace(' ', 'T')}:00`), isIncidentClosed(i)))
+        : [],
+    [autoActive, scoredIncidents, assetPositions]
+  );
+  const simAssignments = useMemo(() => {
+    if (!autoActive || !selectedDay) return [];
+    const result = simulateDispatch({
+      tasks: dispatchTasks,
+      crews: baseCrews,
+      committed: dispatchLog.current.filter(a => a.decidedAt <= cursorMs),
+      overrides: crewOverrides,
+      startMs: selectedDay.startMs,
+      untilMs: cursorMs,
+      horizonMs: 12 * 3600_000,
+      futurePerCrew: 3,
+    });
+    // Decisions up to the replay time become final
+    dispatchLog.current = result.filter(a => a.decidedAt <= cursorMs);
+    return result;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoActive, selectedDay, dispatchTasks, baseCrews, crewOverrides, cursorMs, dispatchEpoch]);
+  const callSigns = useMemo(() => new Map(baseCrews.map(c => [c.id, c.callSign])), [baseCrews]);
+  // Crews' finished jobs close the incidents' points (telemetry + field report per point)
+  const finalIncidents = useMemo(() => {
+    if (!autoActive) return scoredIncidents;
+    const applied = applyDispatch(scoredIncidents, simAssignments, callSigns, cursorMs);
+    const reports = { ...applied.reports, ...fieldReports };
+    return applied.incidents.map(i => applyClosure(i, reports));
+  }, [autoActive, scoredIncidents, simAssignments, callSigns, cursorMs, fieldReports]);
+  const jobsByCrew = useMemo(() => {
+    const map = new Map<string, Assignment[]>();
+    simAssignments.forEach(a => (map.get(a.crewId) ?? map.set(a.crewId, []).get(a.crewId)!).push(a));
+    map.forEach(list => list.sort((a, b) => a.decidedAt - b.decidedAt));
+    return map;
+  }, [simAssignments]);
+  const taskTitles = useMemo(() => new Map(dispatchTasks.map(t => [t.id, t.title])), [dispatchTasks]);
+  const currentJob = (crewId: string) => jobsByCrew.get(crewId)?.find(a => a.decidedAt <= cursorMs && a.finishMs > cursorMs);
+  const upcomingJobs = (crewId: string) => (jobsByCrew.get(crewId) ?? []).filter(a => a.decidedAt > cursorMs);
+  // Crews as the dispatch has them at the replay time: on the way (position along the drive), on site, or free
+  const crewsView = useMemo<Crew[]>(() => {
+    if (!autoActive) return crews;
+    return baseCrews.map(c => {
+      const jobs = jobsByCrew.get(c.id) ?? [];
+      const job = jobs.find(a => a.decidedAt <= cursorMs && a.finishMs > cursorMs);
+      if (!job) {
+        const last = [...jobs].reverse().find(a => a.finishMs <= cursorMs);
+        return last ? { ...c, ...last.to, currentLocation: `Laisva: ${taskTitles.get(last.taskId) ?? ''}` } : c;
+      }
+      const title = taskTitles.get(job.taskId) ?? job.taskId;
+      if (job.arriveMs > cursorMs) {
+        const f = (cursorMs - job.decidedAt) / Math.max(1, job.arriveMs - job.decidedAt);
+        return {
+          ...c,
+          status: 'EN_ROUTE' as const,
+          assignedIncidentId: job.taskId,
+          lat: job.from.lat + (job.to.lat - job.from.lat) * f,
+          lng: job.from.lng + (job.to.lng - job.from.lng) * f,
+          currentLocation: `Kelyje į ${title} (atvyks ${formatClockMs(job.arriveMs)})`,
+        };
+      }
+      return { ...c, status: 'ON_SITE' as const, assignedIncidentId: job.taskId, ...job.to, currentLocation: `Darbai: ${title} (iki ${formatClockMs(job.finishMs)})` };
+    });
+  }, [autoActive, crews, baseCrews, jobsByCrew, taskTitles, cursorMs]);
+
+  const dataGrid = useMemo(
+    () => (dataMode === 'EXCEL' && datasetIndex ? buildGrid(datasetIndex, finalIncidents) : null),
+    [dataMode, datasetIndex, finalIncidents]
+  );
+  const nodes = dataGrid?.nodes ?? demoNodes;
+  const links = dataGrid?.links ?? demoLinks;
 
   // ---- Crew routes ----
-  const nowMs = dataMode === 'EXCEL' ? cursorMs : demoNow;
-  const scoredById = useMemo(() => new Map(scoredIncidents.map(i => [i.id, i])), [scoredIncidents]);
+  const scoredById = useMemo(() => new Map(finalIncidents.map(i => [i.id, i])), [finalIncidents]);
 
   const crewPlans = useMemo<CrewPlan[]>(() => {
     const plans: CrewPlan[] = [];
+    if (autoActive) {
+      // Current job and the next planned ones of every crew
+      for (const crew of crewsView) {
+        if (routeDraft?.crewId === crew.id) continue;
+        const jobs = (jobsByCrew.get(crew.id) ?? []).filter(a => a.finishMs > cursorMs).slice(0, 4);
+        if (!jobs.length) continue;
+        plans.push({
+          auto: true,
+          crewId: crew.id,
+          callSign: crew.callSign,
+          origin: { lat: crew.lat, lng: crew.lng },
+          stops: jobs.map(a => ({
+            incidentId: a.taskId,
+            assetId: scoredById.get(a.taskId)?.assetId ?? a.taskId,
+            title: taskTitles.get(a.taskId) ?? a.taskId,
+            ...a.to,
+            travelMinutes: Math.round((a.arriveMs - a.decidedAt) / 60_000),
+            repairMinutes: Math.round((a.finishMs - a.arriveMs) / 60_000),
+            arriveMs: a.arriveMs,
+            finishMs: a.finishMs,
+            restored: false,
+            confirmed: false,
+            inspectionOnly: a.inspectionOnly,
+          })),
+          startMs: cursorMs,
+          finishMs: jobs[jobs.length - 1].finishMs,
+          isDraft: false,
+        });
+      }
+      if (routeDraft) {
+        // A changed plan starts when the crew's current job is done, from that place
+        const crew = crewsView.find(c => c.id === routeDraft.crewId);
+        const job = currentJob(routeDraft.crewId);
+        const incs = routeDraft.incidentIds.map(id => scoredById.get(id)).filter((i): i is Incident => Boolean(i));
+        if (crew) plans.push({ ...planRoute(job ? { ...crew, ...job.to } : crew, incs, assetPositions, job ? job.finishMs : nowMs, true), auto: true });
+      }
+      return plans;
+    }
     for (const [crewId, route] of Object.entries(crewRoutes)) {
       const crew = crews.find(c => c.id === crewId);
       if (!crew || routeDraft?.crewId === crewId) continue; // the draft replaces a route being edited
@@ -312,14 +445,30 @@ export default function App() {
       if (crew) plans.push(planRoute(crew, incs, assetPositions, nowMs, true));
     }
     return plans;
-  }, [crewRoutes, routeDraft, crews, scoredById, assetPositions, nowMs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoActive, crewsView, jobsByCrew, crewRoutes, routeDraft, crews, scoredById, taskTitles, assetPositions, nowMs, cursorMs]);
 
   // Incidents on a dispatched route show the crew's estimated finish time as their ETA
   const rankedIncidents = useMemo(() => {
+    if (autoActive) {
+      const byTask = new Map(simAssignments.map(a => [a.taskId, a]));
+      return finalIncidents.map(inc => {
+        if (isIncidentClosed(inc)) return inc;
+        const a = byTask.get(inc.id);
+        if (!a) return { ...inc, restorationEta: 'Laukia brigados' };
+        if (a.finishMs <= cursorMs) return inc;
+        const cs = callSigns.get(a.crewId) ?? a.crewId;
+        return {
+          ...inc,
+          restorationEta: a.arriveMs > cursorMs ? `${cs} atvyks ${formatClockMs(a.arriveMs)}` : `${cs} ~${formatDuration((a.finishMs - cursorMs) / 60_000)}`,
+          targetRestorationTime: `${cs}: pašalinta iki ${formatClockMs(a.finishMs)}`,
+        };
+      });
+    }
     const stopById = new Map<string, { plan: CrewPlan; finishMs: number }>();
     crewPlans.filter(p => !p.isDraft).forEach(p => p.stops.forEach(s => stopById.set(s.incidentId, { plan: p, finishMs: s.finishMs })));
-    if (stopById.size === 0) return scoredIncidents;
-    return scoredIncidents.map(inc => {
+    if (stopById.size === 0) return finalIncidents;
+    return finalIncidents.map(inc => {
       const stop = stopById.get(inc.id);
       if (!stop || inc.status === 'Restored' || inc.status === 'Closed') return inc;
       const left = (stop.finishMs - nowMs) / 60_000;
@@ -329,24 +478,33 @@ export default function App() {
         targetRestorationTime: `${stop.plan.callSign}: pašalinta iki ${formatClockMs(stop.finishMs)}`,
       };
     });
-  }, [scoredIncidents, crewPlans, nowMs]);
+  }, [autoActive, simAssignments, callSigns, finalIncidents, crewPlans, nowMs, cursorMs]);
 
   function clearRoutes() {
     setCrewRoutes({});
     setRouteDraft(null);
     setOpenCrewId(null);
+    dispatchLog.current = [];
+    setDispatchEpoch(n => n + 1);
+    setCrewOverrides({});
   }
+
+  const handleAutoDispatchChange = (enabled: boolean) => {
+    clearRoutes();
+    setCrews(dataModeCrews());
+    setAutoDispatch(enabled);
+  };
 
   // Start building a route for a crew (its block in the crews panel switches to draft mode)
   const startRouteDraft = (crewId: string) => {
     setOpenCrewId(crewId);
-    setRouteDraft({ crewId, incidentIds: crewRoutes[crewId]?.incidentIds ?? [] });
+    setRouteDraft({ crewId, incidentIds: autoActive ? upcomingJobs(crewId).map(a => a.taskId) : crewRoutes[crewId]?.incidentIds ?? [] });
   };
 
   // Clicking a crew on the map opens it in the crews panel: its route, or a new draft
   const handleCrewClick = (crewId: string) => {
     setOpenCrewId(crewId);
-    setRouteDraft(crewRoutes[crewId] ? null : { crewId, incidentIds: [] });
+    setRouteDraft(crewRoutes[crewId] || autoActive ? null : { crewId, incidentIds: [] });
     setIsSidebarOpen(true);
     setFocusCrewRequest({ crewId, nonce: Date.now() });
   };
@@ -366,14 +524,23 @@ export default function App() {
 
   const handleOptimizeDraft = () => {
     if (!routeDraft) return;
-    const crew = crews.find(c => c.id === routeDraft.crewId);
+    const crew = crewsView.find(c => c.id === routeDraft.crewId);
     if (!crew) return;
+    const job = autoActive ? currentJob(crew.id) : undefined;
     const incs = routeDraft.incidentIds.map(id => scoredById.get(id)).filter((i): i is Incident => Boolean(i));
-    setRouteDraft({ ...routeDraft, incidentIds: optimizeOrder(crew, incs, assetPositions).map(i => i.id) });
+    setRouteDraft({ ...routeDraft, incidentIds: optimizeOrder(job ? { ...crew, ...job.to } : crew, incs, assetPositions).map(i => i.id) });
   };
 
   const handleSendRoute = () => {
     const plan = crewPlans.find(p => p.isDraft);
+    if (autoActive && routeDraft) {
+      // The dispatcher's plan: these jobs first (in this order), the removed ones go to other crews
+      const queue = plan?.stops.map(s => s.incidentId) ?? [];
+      const removed = upcomingJobs(routeDraft.crewId).map(a => a.taskId).filter(id => !queue.includes(id));
+      setCrewOverrides(prev => ({ ...prev, [routeDraft.crewId]: { at: cursorMs, queue, excluded: removed } }));
+      setRouteDraft(null);
+      return;
+    }
     if (!routeDraft || !plan || plan.stops.length === 0) return;
     const crew = crews.find(c => c.id === routeDraft.crewId)!;
     setCrewRoutes(prev => ({ ...prev, [crew.id]: { incidentIds: plan.stops.map(s => s.incidentId), startedAt: nowMs } }));
@@ -393,8 +560,16 @@ export default function App() {
   const handleCancelRoute = (crewId: string) => {
     if (routeDraft?.crewId === crewId) {
       // Cancelling an edit keeps the dispatched route; cancelling a new draft just drops it
-      if (!crewRoutes[crewId]) setOpenCrewId(null);
+      if (!crewRoutes[crewId] && !autoActive) setOpenCrewId(null);
       setRouteDraft(null);
+      return;
+    }
+    if (autoActive) {
+      // Back to the automatic plan
+      setCrewOverrides(prev => {
+        const { [crewId]: _removed, ...rest } = prev;
+        return rest;
+      });
       return;
     }
     const openCrewId = crewId;
@@ -484,7 +659,7 @@ export default function App() {
         ? 1840
         : restoredIncidents.reduce((sum, i) => sum + i.affectedCustomers, 0);
 
-    const availableCrewsCount = crews.filter(c => c.status === 'AVAILABLE').length;
+    const availableCrewsCount = crewsView.filter(c => c.status === 'AVAILABLE').length;
 
     if (dataMode === 'EXCEL') {
       const avgRestorationHours = restoredIncidents.length
@@ -498,7 +673,7 @@ export default function App() {
         criticalFacilitiesAffected: critSet.size,
         estimatedCustomersRestored: restoredCustomers,
         availableCrews: availableCrewsCount,
-        totalCrews: crews.length,
+        totalCrews: crewsView.length,
         averageRestorationTimeHours: Math.round(avgRestorationHours * 10) / 10,
         aiRecommendationsPending: active.length,
         systemReliabilitySaidi: datasetIndex ? Math.round((customerMinutes / datasetIndex.totalMeters) * 10) / 10 : 0,
@@ -516,7 +691,7 @@ export default function App() {
       aiRecommendationsPending: active.length,
       systemReliabilitySaidi: currentStage >= 2 ? 42.6 : 2.1,
     };
-  }, [rankedIncidents, crews, currentStage, dataMode, datasetIndex]);
+  }, [rankedIncidents, crews, crewsView, currentStage, dataMode, datasetIndex]);
 
   // Telemetry signals for the current stage / replay cursor
   const currentTelemetry = useMemo(() => {
@@ -574,6 +749,7 @@ export default function App() {
     return {
       p1: active.filter(i => i.priority?.priorityClass === 'P1').length,
       p2: active.filter(i => i.priority?.priorityClass === 'P2').length,
+      openPoints: active.reduce((sum, i) => sum + (i.faultPoints?.filter(p => p.state !== 'CLOSED').length ?? 0), 0),
       safetyEscalations: active.filter(i => i.priority?.safetyEscalation).length,
       faultedFeeders: active.filter(i => i.assetType === 'FEEDER').length,
       totalFeeders: dataMode === 'EXCEL' && datasetIndex ? datasetIndex.feeders.size : count(n => n.type === 'FEEDER'),
@@ -721,23 +897,54 @@ export default function App() {
   // Nearest crews to a map object, and adding an incident to a crew's route from the map / card
   const nearestForAsset = (assetId: string) => {
     const pos = assetPositions.get(assetId);
-    return pos ? nearestCrews(pos, crews) : [];
+    if (!pos) return [];
+    if (!autoActive) return nearestCrews(pos, crews);
+    // Every crew is working: recommend the one that can be there first after its current job
+    return soonestCrews(
+      pos,
+      crewsView,
+      crew => {
+        const job = currentJob(crew.id);
+        return job ? { at: job.finishMs, from: job.to } : { at: cursorMs, from: crew };
+      },
+      cursorMs
+    );
   };
   const planCrewToIncident = (crewId: string, incidentId: string) => {
-    const existing = routeDraft?.crewId === crewId ? routeDraft.incidentIds : crewRoutes[crewId]?.incidentIds ?? [];
+    const existing =
+      routeDraft?.crewId === crewId
+        ? routeDraft.incidentIds
+        : autoActive
+        ? upcomingJobs(crewId).map(a => a.taskId)
+        : crewRoutes[crewId]?.incidentIds ?? [];
     setOpenCrewId(crewId);
-    setRouteDraft({ crewId, incidentIds: existing.includes(incidentId) ? existing : [...existing, incidentId] });
+    setRouteDraft({
+      crewId,
+      incidentIds: existing.includes(incidentId)
+        ? existing
+        : autoActive
+        ? [incidentId, ...existing] // with automatic dispatch: the chosen job next
+        : [...existing, incidentId],
+    });
     setIsSidebarOpen(true);
     setFocusCrewRequest({ crewId, nonce: Date.now() });
   };
-  const openIncidentAt = (node: GridNode) =>
-    rankedIncidents.find(i => !isIncidentClosed(i) && (i.assetId === node.id || i.assetId === node.parentId));
+  // Open incident of the object or of the network above it (TP → feeder → substation)
+  const openIncidentAt = (node: GridNode) => {
+    const nodeById = new Map(nodes.map(n => [n.id, n]));
+    const open = new Map(rankedIncidents.filter(i => !isIncidentClosed(i)).map(i => [i.assetId, i]));
+    for (let n: GridNode | undefined = node; n; n = n.parentId ? nodeById.get(n.parentId) : undefined) {
+      const inc = open.get(n.id);
+      if (inc) return inc;
+    }
+    return undefined;
+  };
 
   // Route block of a crew in the crews panel: dispatched route, draft being built, or a start button
   const routeCandidates = rankedIncidents.filter(i => !isIncidentClosed(i));
   const incidentsById = new Map(rankedIncidents.map(i => [i.id, i]));
   const renderCrewRoute = (crewId: string): React.ReactNode => {
-    const crew = crews.find(c => c.id === crewId);
+    const crew = crewsView.find(c => c.id === crewId);
     if (!crew) return null;
     const plan = crewPlans.find(p => p.crewId === crewId && (routeDraft?.crewId === crewId ? p.isDraft : !p.isDraft));
     if (!plan) {
@@ -767,6 +974,11 @@ export default function App() {
         onEdit={() => startRouteDraft(crewId)}
         onFinish={() => handleFinishRoute(crewId)}
         onCancel={() => handleCancelRoute(crewId)}
+        auto={
+          autoActive
+            ? { manual: Boolean(crewOverrides[crewId]), currentIncidentId: currentJob(crewId)?.taskId, nowMs: cursorMs }
+            : undefined
+        }
       />
     );
   };
@@ -817,7 +1029,7 @@ export default function App() {
           <LithuaniaMap
             nodes={nodes}
             links={links}
-            crews={crews}
+            crews={crewsView}
             selectedAsset={selectedAsset}
             onSelectAsset={node => {
               // While building a route, clicking a fault adds it to (or removes it from) the route
@@ -867,11 +1079,17 @@ export default function App() {
               allNodes={nodes}
               onSelectNode={node => setSelectedAsset(node)}
               nearestCrews={nearestForAsset(selectedAsset.id)}
-              onDispatchCrew={
-                openIncidentAt(selectedAsset)
-                  ? crewId => planCrewToIncident(crewId, openIncidentAt(selectedAsset)!.id)
-                  : undefined
-              }
+              {...(() => {
+                const inc = openIncidentAt(selectedAsset);
+                const job = inc && autoActive ? simAssignments.find(a => a.taskId === inc.id && a.decidedAt <= cursorMs) : undefined;
+                if (job) {
+                  const cs = callSigns.get(job.crewId) ?? job.crewId;
+                  return {
+                    handledBy: job.arriveMs > cursorMs ? `${cs} (atvyks ${formatClockMs(job.arriveMs)})` : `${cs} (vietoje, baigs ${formatClockMs(job.finishMs)})`,
+                  };
+                }
+                return { onDispatchCrew: inc ? (crewId: string) => planCrewToIncident(crewId, inc.id) : undefined };
+              })()}
             />
           )}
         </div>
@@ -925,20 +1143,21 @@ export default function App() {
               priorityModel={priorityModel}
               excelPriorityModel={excelPriorityModel}
               onUpdatePriorityModel={setPriorityModel}
-              crews={crews}
+              crews={crewsView}
               contractors={contractors}
-              onDispatchInspection={handleDispatchInspection}
+              dispatchMode={dataMode === 'EXCEL' ? { auto: autoDispatch, onChange: handleAutoDispatchChange } : undefined}
+              onDispatchInspection={autoActive ? (incidentId, crewId) => planCrewToIncident(crewId, incidentId) : handleDispatchInspection}
               onSubmitInspectionAct={handleSubmitInspectionAct}
               onAssignToContractor={handleAssignToContractor}
-              onAssignToBrigade={handleAssignToBrigade}
+              onAssignToBrigade={autoActive ? (incidentId, crewId) => planCrewToIncident(crewId, incidentId) : handleAssignToBrigade}
               onStartRepair={handleStartRepair}
               onCompleteRestoration={handleCompleteRestoration}
               renderCrewRoute={renderCrewRoute}
-              recommendCrew={inc => nearestForAsset(inc.assetId).find(c => c.crew.status === 'AVAILABLE')}
+              recommendCrew={inc => (autoActive ? nearestForAsset(inc.assetId)[0] : nearestForAsset(inc.assetId).find(c => c.crew.status === 'AVAILABLE'))}
               focusCrewRequest={focusCrewRequest}
               onFieldReport={(pointId, status, manualClose) => {
                 const inc = rankedIncidents.find(i => i.faultPoints?.some(p => p.id === pointId));
-                const crew = crews.find(c => c.id === inc?.assignedCrewId);
+                const crew = crewsView.find(c => c.id === inc?.assignedCrewId);
                 reportField(pointId, status, manualClose ? 'Dispečeris' : crew?.callSign ?? 'Dispečeris', manualClose);
               }}
               kpis={kpis}

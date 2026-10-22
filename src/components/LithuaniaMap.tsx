@@ -78,6 +78,8 @@ const LINE_STYLE: Record<TopologyLink['lineType'], { color: string; weight: numb
 };
 
 const PRIORITY_RING: Record<'P1' | 'P2', string> = { P1: '#ffffff', P2: '#fb923c' };
+/** Complaint dots drawn in the country view (zoomed in, all in view are drawn). */
+const MAX_COUNTRY_COMPLAINTS = 1500;
 
 const LT_BOUNDS = L.latLngBounds([53.85, 20.9], [56.5, 26.9]);
 
@@ -310,6 +312,8 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
 
   // ---- Shade municipalities by active incidents ----
   const nodeById = useMemo(() => new Map(nodes.map(n => [n.id, n])), [nodes]);
+  // Municipality of each asset (positions don't move, so the polygon test runs once per asset)
+  const municipalityOf = useRef(new Map<string, number>());
   useEffect(() => {
     const layers = layersRef.current;
     if (!layers) return;
@@ -317,7 +321,12 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
     for (const id of visibleLayers.faultZones ? activeIncidentAssetIds : []) {
       const node = nodeById.get(id);
       if (!node) continue;
-      const i = LITHUANIA_MUNICIPALITIES.findIndex(m => pointInPolygons(node.lat, node.lng, m.polygons));
+      const key = `${id}@${node.lat},${node.lng}`;
+      let i = municipalityOf.current.get(key);
+      if (i === undefined) {
+        i = LITHUANIA_MUNICIPALITIES.findIndex(m => pointInPolygons(node.lat, node.lng, m.polygons));
+        municipalityOf.current.set(key, i);
+      }
       if (i >= 0) counts[i]++;
     }
     // Fade the shading when zoomed in so it doesn't drown the grid objects
@@ -388,27 +397,37 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
       const style = LINE_STYLE[type];
       L.polyline(segments, { color: style.color, weight: style.weight, opacity: style.opacity * dim, interactive: false }).addTo(layers.links);
     });
+    // Faulted spans batched per state and line type (a storm has thousands)
+    const faultedGroups = new Map<string, { link: TopologyLink; segments: L.LatLngTuple[][] }>();
     for (const link of faulted) {
       const a = nodeById.get(link.sourceId)!;
       const b = nodeById.get(link.targetId)!;
-      L.polyline(
-        [
-          [a.lat, a.lng],
-          [b.lat, b.lng],
-        ],
-        {
-          color: STATUS_COLOR[link.status] ?? STATUS_COLOR.HEALTHY,
-          weight: LINE_STYLE[link.lineType].weight + 1.3,
-          opacity: 0.95,
-          dashArray: link.status === 'PROBABLE_OUTAGE' ? '5 4' : undefined,
-          interactive: false,
-        }
-      ).addTo(layers.links);
+      const key = `${link.status}|${link.lineType}`;
+      const group = faultedGroups.get(key) ?? faultedGroups.set(key, { link, segments: [] }).get(key)!;
+      group.segments.push([
+        [a.lat, a.lng],
+        [b.lat, b.lng],
+      ]);
     }
+    faultedGroups.forEach(({ link, segments }) => {
+      L.polyline(segments, {
+        color: STATUS_COLOR[link.status] ?? STATUS_COLOR.HEALTHY,
+        weight: LINE_STYLE[link.lineType].weight + 1.3,
+        opacity: 0.95,
+        dashArray: link.status === 'PROBABLE_OUTAGE' ? '5 4' : undefined,
+        interactive: false,
+      }).addTo(layers.links);
+    });
 
     // Customer complaints: small dots next to the customer's TP, open ones highlighted
     if (visibleLayers.complaints) {
-      for (const c of complaintPoints) {
+      // Zoomed in: those in view; country view: the latest open ones only (a storm has thousands)
+      const shown = viewBounds
+        ? complaintPoints.filter(c => viewBounds.contains([c.lat, c.lng]))
+        : complaintPoints.length > MAX_COUNTRY_COMPLAINTS
+        ? complaintPoints.filter(c => c.open).slice(-MAX_COUNTRY_COMPLAINTS)
+        : complaintPoints;
+      for (const c of shown) {
         L.circleMarker([c.lat, c.lng], {
           radius: zoom >= 11 ? 4 : zoom >= 9 ? 3 : 2.2,
           stroke: zoom >= 11,
@@ -491,11 +510,15 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
     for (const plan of visibleLayers.crews ? crewPlans : []) {
       if (!plan.stops.length) continue;
       const color = plan.isDraft ? '#22d3ee' : '#f59e0b';
+      // With many crews only the open crew's plan is drawn in full; the others show their current job
+      const full = !plan.auto || plan.isDraft || plan.crewId === activeCrewId;
+      const stops = full ? plan.stops : plan.stops.slice(0, 1);
       L.polyline(
-        [[plan.origin.lat, plan.origin.lng], ...plan.stops.map(s => [s.lat, s.lng] as L.LatLngTuple)],
-        { color, weight: 2.5, opacity: 0.9, dashArray: plan.isDraft ? '6 5' : undefined, interactive: false }
+        [[plan.origin.lat, plan.origin.lng], ...stops.map(s => [s.lat, s.lng] as L.LatLngTuple)],
+        { color, weight: full ? 2.5 : 1.5, opacity: full ? 0.9 : 0.55, dashArray: plan.isDraft ? '6 5' : undefined, interactive: false }
       ).addTo(layers.overlay);
-      plan.stops.forEach((s, i) => {
+      if (!full && zoom < 10) continue;
+      stops.forEach((s, i) => {
         const done = s.confirmed;
         L.marker([s.lat, s.lng], {
           icon: L.divIcon({
@@ -518,7 +541,11 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
       const plan = crewPlans.find(p => p.crewId === crew.id && !p.isDraft);
       // Estimated time until the crew's route is finished, shown next to the crew
       // ✓ only once every stop is confirmed in the field; an elapsed estimate alone is not completion
-      const eta = plan && plan.stops.length
+      const eta = plan?.auto
+        ? plan.stops[0] && (zoom >= 9 || crew.id === activeCrewId)
+          ? ` ⏱ ${formatDuration((plan.stops[0].finishMs - nowMs) / 60_000)}`
+          : ''
+        : plan && plan.stops.length
         ? plan.stops.every(s => s.confirmed)
           ? ' ✓'
           : nowMs >= plan.finishMs
@@ -537,7 +564,9 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
           `<b>${escapeHtml(crew.callSign)} · ${escapeHtml(crew.name)}</b><br>Vairuotojai: ${escapeHtml(
             crew.members.map(m => m.name).join(', ')
           )}<br>${escapeHtml(crew.currentLocation)}<br>${
-            plan && plan.stops.length
+            plan?.auto && plan.stops[0]
+              ? `Dabar: ${escapeHtml(plan.stops[0].title)} (iki ${formatClockMs(plan.stops[0].finishMs)})<br>Toliau: ${plan.stops.length - 1} obj.`
+              : plan && plan.stops.length
               ? `Maršrutas: ${plan.stops.length} obj., pašalinta iki ${formatClockMs(plan.finishMs)}`
               : crew.status === 'AVAILABLE'
               ? 'Laisva – spauskite, kad sudarytumėte maršrutą'

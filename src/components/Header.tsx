@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Zap, Play, Pause, RotateCcw, SkipForward, UploadCloud, Activity } from 'lucide-react';
+import { Play, Pause, RotateCcw, SkipForward, UploadCloud, Activity } from 'lucide-react';
 import { SimulationStage } from '../types/grid';
+import { Audra404Logo } from './Audra404Logo';
 
 export type DataMode = 'DEMO' | 'EXCEL';
 
@@ -45,10 +46,11 @@ export const Header: React.FC<HeaderProps> = ({
     <header className="h-14 bg-[#0a1120] border-b border-[#1a2740] px-4 flex items-center gap-6 z-30 shrink-0 select-none">
       {/* Brand */}
       <div className="flex items-center gap-2.5 shrink-0">
-        <Zap className="w-6 h-6 text-sky-400 fill-sky-400/20" />
-        <div className="leading-tight">
-          <div className="font-semibold text-[15px] tracking-tight text-slate-100">Storm AI Commander</div>
-          <div className="text-[10px] text-slate-500">Elektros tinklo audrų valdymas</div>
+        <Audra404Logo />
+        <div className="text-[10px] leading-tight text-slate-500 border-l border-[#1a2740] pl-2.5">
+          Elektros tinklo
+          <br />
+          audrų valdymas
         </div>
       </div>
 

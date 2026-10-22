@@ -235,7 +235,7 @@ SM-TEST-3102,Smart Meter Residential Block 4,SMART_METER,230V,54.7240,25.2810,Vi
                 Topological Ground Rule:
               </strong>
               Electrical connectivity in distribution systems is strictly radial and hierarchical.
-              Storm AI Commander never infers feeder connections merely from spatial coordinates.
+              Audra 404 never infers feeder connections merely from spatial coordinates.
               The CSV must provide valid <code className="text-amber-300 bg-slate-950 px-1 py-0.2 rounded">parentId</code> relations.
             </div>
           </div>

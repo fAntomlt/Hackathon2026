@@ -23,6 +23,9 @@ interface CrewDispatchCardProps {
   embedded?: boolean;
   // Open incidents offered in the "add stop" picker (priority order)
   candidates?: Incident[];
+  // Automatic dispatch: the plan comes from the dispatch (current job first); `manual` when the
+  // dispatcher changed it. Stops finish on their own; "Grąžinti" returns to the automatic plan.
+  auto?: { manual: boolean; currentIncidentId?: string; nowMs: number };
 }
 
 /** Route of one crew: draft (being built on the map) or dispatched, with per-stop and total ETA. */
@@ -43,6 +46,7 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
   onClose,
   embedded = false,
   candidates = [],
+  auto,
 }) => {
   const addable = candidates.filter(i => !plan.stops.some(s => s.incidentId === i.id));
   const done = !plan.isDraft && plan.stops.length > 0 && plan.stops.every(s => s.confirmed);
@@ -66,7 +70,21 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
           <Truck className="w-4 h-4 text-cyan-400" />
           <div>
             <div className="font-bold text-slate-100">{crew.callSign}</div>
-            <div className="text-[10px] text-slate-500">{plan.isDraft ? 'Naujas maršrutas' : done ? 'Visi objektai patvirtinti' : overdue ? 'Laukia patvirtinimo' : 'Maršrutas vykdomas'}</div>
+            <div className="text-[10px] text-slate-500">
+              {auto
+                ? plan.isDraft
+                  ? 'Keičiamas planas (nuo dabartinio darbo pabaigos)'
+                  : auto.manual
+                  ? 'Dispečerio planas'
+                  : 'Automatinis planas'
+                : plan.isDraft
+                ? 'Naujas maršrutas'
+                : done
+                ? 'Visi objektai patvirtinti'
+                : overdue
+                ? 'Laukia patvirtinimo'
+                : 'Maršrutas vykdomas'}
+            </div>
           </div>
         </div>
         {onClose && (
@@ -102,7 +120,11 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
                   </span>
                 </div>
                 <div className="text-[10px] text-slate-500">
-                  {s.restored
+                  {auto && !plan.isDraft && s.incidentId === auto.currentIncidentId
+                    ? s.arriveMs > auto.nowMs
+                      ? <span className="text-amber-300">kelyje · atvyks {formatClockMs(s.arriveMs)}, baigs {formatClockMs(s.finishMs)}</span>
+                      : <span className="text-amber-300">vykdoma · baigs {formatClockMs(s.finishMs)}{s.inspectionOnly ? ' · apžiūra' : ''}</span>
+                    : s.restored
                     ? 'gedimas uždarytas'
                     : s.confirmed
                     ? 'brigada patvirtino'
@@ -111,7 +133,7 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
                       }`}
                 </div>
               </div>
-              {!plan.isDraft && !s.confirmed && (
+              {!auto && !plan.isDraft && !s.confirmed && (
                 <button
                   onClick={() => onStopDone(s.incidentId)}
                   className="px-1.5 py-0.5 rounded bg-emerald-600/80 hover:bg-emerald-500 text-[10px] text-white shrink-0"
@@ -132,7 +154,7 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
 
       {plan.stops.length > 0 && (
         <div className="px-3 py-2 border-t border-slate-800 flex items-center justify-between">
-          <span className="text-slate-400">Pašalinta iki</span>
+          <span className="text-slate-400">{auto && !plan.isDraft ? 'Plano pabaiga' : 'Pašalinta iki'}</span>
           <span className="text-amber-300 font-bold text-xs">
             {formatClockMs(plan.finishMs)}
             {!done && <span className="text-slate-400 font-normal"> · {formatDuration(remaining / 60_000)}</span>}
@@ -169,14 +191,25 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
             )}
             <button
               onClick={onSend}
-              disabled={plan.stops.length === 0}
+              disabled={plan.stops.length === 0 && !auto}
               className="ml-auto px-3 py-1 rounded bg-cyan-500 hover:bg-cyan-400 disabled:opacity-30 text-slate-950 font-bold flex items-center gap-1"
             >
-              <Send className="w-3 h-3" /> Siųsti
+              <Send className="w-3 h-3" /> {auto ? 'Patvirtinti' : 'Siųsti'}
             </button>
             <button onClick={onCancel} className="px-2 py-1 rounded text-slate-400 hover:text-slate-200">
               Atšaukti
             </button>
+          </>
+        ) : auto ? (
+          <>
+            <button onClick={onEdit} className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200" title="Pakeisti tolesnių darbų eilę (dabartinis darbas baigiamas)">
+              Keisti planą
+            </button>
+            {auto.manual && (
+              <button onClick={onCancel} className="ml-auto px-2 py-1 rounded text-slate-400 hover:text-cyan-300" title="Brigada vėl ima darbus automatiškai (P1 → P2 → P3)">
+                Grąžinti automatinį
+              </button>
+            )}
           </>
         ) : (
           <>

@@ -121,7 +121,7 @@ export const MapSidebar: React.FC<{
           <span>
             Sintetiniai papildymai
             <span className="block text-[10px] text-slate-500 leading-snug">
-              Brigados kiekviename regione ir papildomi kreipiniai (SYN-) demonstracijai
+              Audra visoje Lietuvoje (~30k gedimo taškų), ~150 brigadų ir papildomi kreipiniai (SYN-) demonstracijai
             </span>
           </span>
         </label>

@@ -59,8 +59,15 @@ interface UnifiedOperationsPanelProps {
   recommendCrew?: (incident: Incident) => CrewDistance | undefined;
   // Switches to the crews tab and scrolls to this crew (crew clicked on the map)
   focusCrewRequest?: { crewId: string; nonce: number } | null;
+  // Data mode: automatic (crews take jobs P1 → P2 → P3 on their own) or manual task assignment
+  dispatchMode?: { auto: boolean; onChange: (auto: boolean) => void };
   kpis: OperationalKPIs;
 }
+
+/** Queue rows rendered at once (a storm has thousands of incidents). */
+const QUEUE_ROWS = 150;
+/** Crew cards rendered per "show more" step. */
+const CREW_PAGE = 20;
 
 export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
   incidents,
@@ -81,8 +88,10 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
   renderCrewRoute,
   recommendCrew,
   focusCrewRequest,
+  dispatchMode,
   kpis,
 }) => {
+  const auto = Boolean(dispatchMode?.auto);
   const [activeTab, setActiveTab] = useState<'priority' | 'resources' | 'ai'>('priority');
   const [classFilter, setClassFilter] = useState<PriorityClass | null>(null);
 
@@ -98,6 +107,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
   }, [focusCrewRequest]);
   const [resourceSubTab, setResourceSubTab] = useState<'crews' | 'contractors'>('crews');
   const [crewFilter, setCrewFilter] = useState<'ALL' | 'AVAILABLE' | 'BUSY'>('ALL');
+  const [crewLimit, setCrewLimit] = useState(CREW_PAGE);
   const [expandedCrewId, setExpandedCrewId] = useState<string | null>(null);
   const [isActModalOpen, setIsActModalOpen] = useState(false);
   const [isWeightsConfigOpen, setIsWeightsConfigOpen] = useState(false);
@@ -121,6 +131,11 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
   const [isChatLoading, setIsChatLoading] = useState(false);
 
   const currentIncident = selectedIncident || incidents.find(i => i.rank === 1) || incidents[0];
+  // Queue: open incidents in priority order, closed ones after them
+  const isDone = (i: Incident) => i.status === 'Restored' || i.status === 'Closed';
+  const queue = incidents
+    .filter(i => !classFilter || i.priority?.priorityClass === classFilter)
+    .sort((a, b) => Number(isDone(a)) - Number(isDone(b)));
 
   const handleFetchAiBriefing = async (inc: Incident) => {
     setIsGeneratingAiBrief(true);
@@ -276,8 +291,8 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
               {incidents.length === 0 && (
                 <div className="px-3.5 py-6 text-center font-sans text-slate-500">Gedimų nėra – tinklas veikia normaliai.</div>
               )}
-              {incidents
-                .filter(i => !classFilter || i.priority?.priorityClass === classFilter)
+              {queue
+                .slice(0, QUEUE_ROWS)
                 .map(inc => {
                   const isSelected = currentIncident?.id === inc.id;
                   const restored = inc.status === 'Restored' || inc.status === 'Closed';
@@ -308,6 +323,14 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                     </div>
                   );
                 })}
+              {(() => {
+                const total = queue.length;
+                return total > QUEUE_ROWS ? (
+                  <div className="px-3.5 py-2 text-center font-sans text-[10.5px] text-slate-500">
+                    Rodoma {QUEUE_ROWS} iš {total.toLocaleString('lt-LT')} – filtruokite pagal prioritetą arba pasirinkite gedimą žemėlapyje
+                  </div>
+                ) : null;
+              })()}
             </div>
           </div>
 
@@ -438,10 +461,11 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                         className="w-full py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
                       >
                         <Search className="w-4 h-4" />
-                        Siųsti {bestCrew?.callSign || 'brigadą'} apžiūrai
+                        {auto ? `Skirti ${bestCrew?.callSign || 'brigadai'} kitu darbu` : `Siųsti ${bestCrew?.callSign || 'brigadą'} apžiūrai`}
                         {nearest && (
                           <span className="font-normal opacity-80">
                             · {nearest.km.toLocaleString('lt-LT')} km, ~{formatDuration(nearest.travelMinutes)}
+                            {nearest.freeLabel && nearest.freeLabel !== 'laisva' ? ` · ${nearest.freeLabel}` : ''}
                           </span>
                         )}
                       </button>
@@ -555,7 +579,11 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                         </strong>
                       </div>
 
-                      {status !== 'Repair in progress' ? (
+                      {auto ? (
+                        <div className="p-2 rounded bg-[#0b1220] border border-slate-800 text-[11px] text-slate-300 font-sans">
+                          {currentIncident.targetRestorationTime ?? currentIncident.restorationEta}
+                        </div>
+                      ) : status !== 'Repair in progress' ? (
                         <button
                           onClick={() => onStartRepair(currentIncident.id)}
                           className="w-full py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs flex items-center justify-center gap-1.5"
@@ -633,7 +661,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                 resourceSubTab === 'crews' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Vidinės Brigados ({crews.length})
+              Brigados ({crews.length})
             </button>
             <button
               onClick={() => setResourceSubTab('contractors')}
@@ -648,6 +676,32 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
           {/* Subtab 1: Internal Brigades */}
           {resourceSubTab === 'crews' && (
             <div className="space-y-2.5">
+              {dispatchMode && (
+                <div className="p-2.5 rounded-lg bg-[#0e1829] border border-[#22324f] space-y-1.5 font-sans">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-200">Užduočių skirstymas</span>
+                    <div className="flex rounded-md border border-[#22324f] overflow-hidden text-[11px]">
+                      {([
+                        [true, 'Automatinis'],
+                        [false, 'Rankinis'],
+                      ] as const).map(([value, label]) => (
+                        <button
+                          key={label}
+                          onClick={() => dispatchMode.auto !== value && dispatchMode.onChange(value)}
+                          className={`px-2.5 py-1 ${dispatchMode.auto === value ? 'bg-sky-500/20 text-sky-200 font-semibold' : 'text-slate-400 hover:text-slate-200'}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="text-[10.5px] text-slate-400 leading-snug">
+                    {dispatchMode.auto
+                      ? 'Brigados nuolat dirba: baigusi darbą brigada ima kitą – pirmiausia P1, tada P2, P3 (artimiausią). Bet kurios brigados planą galima pakeisti („Keisti planą“).'
+                      : 'Brigadas siunčia dispečeris: sudarykite maršrutą brigados kortelėje arba spauskite brigadą žemėlapyje.'}
+                  </div>
+                </div>
+              )}
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-slate-400">Filtruoti būseną:</span>
                 <div className="flex gap-1">
@@ -672,7 +726,9 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                 </div>
               </div>
 
-              {filteredCrews.map(crew => {
+              {filteredCrews
+                .filter((c, i) => i < crewLimit || c.id === focusCrewRequest?.crewId)
+                .map(crew => {
                 const isAvailable = crew.status === 'AVAILABLE';
                 const isExpanded = expandedCrewId === crew.id;
 
@@ -708,7 +764,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                     </div>
 
                     <div className="text-[11px] text-slate-300 bg-[#090f1b] p-2 rounded-lg border border-slate-800 space-y-1">
-                      <div>📍 Baza: {crew.currentLocation}</div>
+                      <div>📍 {crew.currentLocation}</div>
                       <div>🚛 Transportas: {crew.vehicle}</div>
                       <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-800">
                         <span className="flex items-center gap-1"><Radio className="w-3 h-3 text-cyan-400" /> {crew.contactFreq}</span>
@@ -777,6 +833,14 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                   </div>
                 );
               })}
+              {filteredCrews.length > crewLimit && (
+                <button
+                  onClick={() => setCrewLimit(n => n + CREW_PAGE)}
+                  className="w-full py-1.5 rounded-md border border-[#22324f] text-slate-300 hover:bg-white/5 text-[11px] font-sans"
+                >
+                  Rodyti daugiau ({crewLimit} iš {filteredCrews.length})
+                </button>
+              )}
             </div>
           )}
 
@@ -845,7 +909,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
         </div>
       )}
 
-      {/* Tab 3: Ask Storm AI (Copilot) */}
+      {/* Tab 3: Ask Audra 404 (Copilot) */}
       {activeTab === 'ai' && (
         <div className="flex-1 flex flex-col overflow-hidden">
           <div className="p-2.5 border-b border-slate-800/80 bg-[#090f1b] flex flex-wrap gap-1">

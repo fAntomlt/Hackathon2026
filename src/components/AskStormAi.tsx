@@ -44,7 +44,7 @@ export const AskStormAi: React.FC<AskStormAiProps> = ({
     {
       id: 'welcome',
       sender: 'ai',
-      text: `Hello Dispatcher. I am **Storm AI Commander**, your real-time grid restoration decision-support copilot. I continuously correlate smart-meter telemetry with the Lithuanian 10kV distribution topology.\n\nAsk me about outage root causes, hospital backup endurance, field crew ETAs, or click one of the operational queries below.`,
+      text: `Hello Dispatcher. I am **Audra 404**, your real-time grid restoration decision-support copilot. I continuously correlate smart-meter telemetry with the Lithuanian 10kV distribution topology.\n\nAsk me about outage root causes, hospital backup endurance, field crew ETAs, or click one of the operational queries below.`,
       source: 'gemini-3.8-flash',
       timestamp: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
     },
@@ -98,7 +98,7 @@ export const AskStormAi: React.FC<AskStormAiProps> = ({
 
       setMessages(prev => [...prev, aiMsg]);
     } catch (err) {
-      console.warn('Ask Storm AI request error, using fallback:', err);
+      console.warn('Ask Audra 404 request error, using fallback:', err);
       const fallbackMsg: Message = {
         id: `ai-err-${Date.now()}`,
         sender: 'ai',
@@ -122,7 +122,7 @@ export const AskStormAi: React.FC<AskStormAiProps> = ({
           </div>
           <div>
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-100 font-mono">
-              Ask Storm AI
+              Klausti Audra 404
             </h2>
             <p className="text-[10px] text-slate-400 font-mono">
               Operational SCADA Assistant
@@ -171,7 +171,7 @@ export const AskStormAi: React.FC<AskStormAiProps> = ({
               ) : (
                 <>
                   <Bot className="w-3 h-3 text-cyan-400" />
-                  <span className="text-cyan-400 font-bold">Storm AI</span>
+                  <span className="text-cyan-400 font-bold">Audra 404</span>
                   {msg.source && (
                     <span className="text-[9px] px-1 py-0.2 rounded bg-slate-800 text-slate-400">
                       {msg.source}

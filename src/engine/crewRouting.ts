@@ -29,6 +29,8 @@ export interface RouteStop {
 }
 
 export interface CrewPlan {
+  // Plan made by the automatic dispatch (current job first) rather than a route sent by hand
+  auto?: boolean;
   crewId: string;
   callSign: string;
   origin: { lat: number; lng: number };
@@ -42,6 +44,8 @@ export interface CrewDistance {
   crew: Crew;
   km: number; // estimated road distance (straight line × road factor)
   travelMinutes: number;
+  // Automatic dispatch: when the crew finishes its current job (e.g. "laisva nuo 14:35")
+  freeLabel?: string;
 }
 
 /**
@@ -49,13 +53,39 @@ export interface CrewDistance {
  * The first entry is the recommendation.
  */
 export function nearestCrews(pos: { lat: number; lng: number }, crews: Crew[], limit = 3): CrewDistance[] {
+  return rankByDistance(pos, crews)
+    .sort((a, b) => Number(b.crew.status === 'AVAILABLE') - Number(a.crew.status === 'AVAILABLE') || a.km - b.km)
+    .slice(0, limit);
+}
+
+function rankByDistance(pos: { lat: number; lng: number }, crews: Crew[]): CrewDistance[] {
   return crews
     .map(crew => {
       const km = haversineKm(crew, pos) * ROAD_FACTOR;
       return { crew, km: Math.round(km * 10) / 10, travelMinutes: Math.round((km / SPEED_KMH) * 60) };
+    });
+}
+
+/**
+ * Automatic dispatch: every crew is busy, so the recommendation is the crew that can be on site
+ * first – when it finishes its current job (`freeAt`, at `from`) plus the drive from there.
+ */
+export function soonestCrews(
+  pos: { lat: number; lng: number },
+  crews: Crew[],
+  freeAt: (crew: Crew) => { at: number; from: { lat: number; lng: number } },
+  nowMs: number,
+  limit = 3
+): CrewDistance[] {
+  return rankByDistance(pos, crews)
+    .map(c => {
+      const free = freeAt(c.crew);
+      const arrive = Math.max(free.at, nowMs) + travelMinutes(free.from, pos) * MINUTE;
+      return { ...c, arrive, freeLabel: free.at > nowMs ? `laisva nuo ${formatClockMs(free.at)}` : 'laisva' };
     })
-    .sort((a, b) => Number(b.crew.status === 'AVAILABLE') - Number(a.crew.status === 'AVAILABLE') || a.km - b.km)
-    .slice(0, limit);
+    .sort((a, b) => a.arrive - b.arrive)
+    .slice(0, limit)
+    .map(({ arrive: _arrive, ...c }) => c);
 }
 
 export function travelMinutes(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {

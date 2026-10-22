@@ -2,7 +2,7 @@ import { Crew, Incident } from '../types/grid';
 import { calculateCriticalFacilityImpact } from './priorityEngine';
 
 /**
- * Storm AI Commander priority model (Storm_AI_Commander_prioritetu_modelis.xlsx):
+ * Audra 404 priority model (Storm_AI_Commander_prioritetu_modelis.xlsx):
  * seven criteria scored 0–100, a weighted sum gives the priority score, the score maps to
  * P1–P4, and a safety score >= 90 adds an urgent safety escalation regardless of class.
  *
@@ -201,7 +201,7 @@ export function scoreCriteria(incident: Incident, ctx: PriorityContext): Record<
   } else {
     const nearest = available
       .map(c => ({ crew: c, km: haversineKm(pos, c) }))
-      .sort((a, b) => a.km - b.km)[0];
+      .reduce((a, b) => (b.km < a.km ? b : a));
     const minutes = Math.round((nearest.km / CREW_SPEED_KMH) * 60 + 5);
     crews = { value: round(Math.max(10, 100 - minutes * 1.2)), reason: `${nearest.crew.callSign} ~${minutes} min. (${Math.round(nearest.km)} km)` };
   }

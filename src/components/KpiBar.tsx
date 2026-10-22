@@ -5,6 +5,7 @@ import { OperationalKPIs } from '../types/grid';
 export interface KpiExtras {
   p1: number;
   p2: number;
+  openPoints: number; // fault points of active incidents not yet closed
   safetyEscalations: number;
   awaitingConfirmation: number; // all fault points either closed or waiting for evidence
   faultedFeeders: number;
@@ -54,12 +55,13 @@ export const KpiBar: React.FC<KpiBarProps> = ({ kpis, extras, stormFront }) => {
       <Kpi
         icon={AlertTriangle}
         tone={kpis.activeOutages > 0 ? 'red' : 'emerald'}
-        label="Aktyvūs gedimai"
-        value={kpis.activeOutages}
+        label={extras ? 'Gedimo taškai' : 'Aktyvūs gedimai'}
+        value={extras ? extras.openPoints.toLocaleString('lt-LT') : kpis.activeOutages}
+        title="Atviri gedimo taškai (relės, linijos, TP, klientų taškai) ir gedimai (incidentai) eilėje"
         sub={
           extras ? (
             <>
-              <span className="text-red-400">P1 {extras.p1}</span> · <span className="text-orange-300">P2 {extras.p2}</span>
+              {kpis.activeOutages.toLocaleString('lt-LT')} ged. · <span className="text-red-400">P1 {extras.p1}</span> · <span className="text-orange-300">P2 {extras.p2}</span>
               {extras.safetyEscalations > 0 && <span className="text-red-300"> · ⚠ {extras.safetyEscalations}</span>}
               {extras.awaitingConfirmation > 0 && <span className="text-teal-300"> · laukia patv. {extras.awaitingConfirmation}</span>}
             </>
@@ -85,11 +87,11 @@ export const KpiBar: React.FC<KpiBarProps> = ({ kpis, extras, stormFront }) => {
         label="Brigados"
         value={
           <>
-            {kpis.availableCrews}
+            {kpis.totalCrews - kpis.availableCrews}
             <span className="text-slate-500 text-base"> / {kpis.totalCrews}</span>
           </>
         }
-        sub="laisvos"
+        sub={`dirba · laisvos ${kpis.availableCrews}`}
       />
       <Kpi
         icon={CheckCircle2}

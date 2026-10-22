@@ -288,7 +288,8 @@ export function buildDatasetIndex(dataset: Dataset): DatasetIndex {
   for (const region of dataset.regions) {
     positions.set(region.id, { lat: region.lat, lng: region.lng });
     const subs = substationsByRegion.get(region.id) ?? [];
-    ring(region, subs.map(s => s.id), 0.07, region.id, positions);
+    // Larger areas get a wider ring so their feeders don't pile up
+    ring(region, subs.map(s => s.id), 0.07 * Math.sqrt(Math.max(1, subs.length / 12)), region.id, positions);
     for (const sub of subs) {
       const subPos = positions.get(sub.id)!;
       const outward = Math.atan2(subPos.lat - region.lat, (subPos.lng - region.lng) * Math.cos((region.lat * Math.PI) / 180));
@@ -440,17 +441,23 @@ function findRestoration(
   assetId: string,
   after: number
 ): { at: number | null; powerUp: number; voltageNormal: number } {
-  const trs = transformersUnder(index, assetId);
   const { events } = index.dataset;
+  // Events of the asset's own transformers in the search window, in time order (event index order)
+  const window: number[] = [];
+  for (const trId of transformersUnder(index, assetId)) {
+    for (const i of index.eventsByTransformer.get(trId) ?? []) {
+      const t = index.eventTimes[i];
+      if (t > after && t <= after + RESTORATION_SEARCH) window.push(i);
+    }
+  }
+  window.sort((a, b) => a - b);
   let first: number | null = null;
   let last: number | null = null;
   let powerUp = 0;
   let voltageNormal = 0;
-  for (let i = lowerBound(index.eventTimes, after + 1); i < events.length; i++) {
+  for (const i of window) {
     const t = index.eventTimes[i];
-    if (t > after + RESTORATION_SEARCH) break;
     if (first !== null && t > first + 30 * MINUTE) break;
-    if (!trs.has(events[i][2])) continue;
     const type = index.eventTypes[events[i][3]];
     if (isOutageType(type)) {
       // Power dropped again before it came back: keep looking past this signal.
@@ -537,19 +544,25 @@ function makeTelemetryIncident(
 function attachComplaints(index: DatasetIndex, incidents: DetectedIncident[], from: number, to: number): Set<number> {
   const used = new Set<number>();
   const { complaints } = index.dataset;
-  const trSets = incidents.map(inc => transformersUnder(index, inc.assetId));
+  // Incidents by each transformer they cover
+  const byTransformer = new Map<string, DetectedIncident[]>();
+  for (const inc of incidents) {
+    for (const trId of transformersUnder(index, inc.assetId)) {
+      (byTransformer.get(trId) ?? byTransformer.set(trId, []).get(trId)!).push(inc);
+    }
+  }
   const first = lowerBound(index.complaintTimes, from - COMPLAINT_LEAD);
   for (let ci = first; ci < complaints.length && index.complaintTimes[ci] < to + COMPLAINT_TAIL; ci++) {
     const c = complaints[ci];
     if (!c.transformerId || c.status === CANCELLED_STATUS) continue;
     const t = index.complaintTimes[ci];
-    incidents.forEach((inc, k) => {
+    for (const inc of byTransformer.get(c.transformerId) ?? []) {
       const end = (inc.restoredAt ?? inc.lastSignal + RESTORATION_SEARCH) + COMPLAINT_TAIL;
-      if (t >= inc.start - COMPLAINT_LEAD && t <= end && trSets[k].has(c.transformerId!)) {
+      if (t >= inc.start - COMPLAINT_LEAD && t <= end) {
         inc.complaintIdx.push(ci);
         used.add(ci);
       }
-    });
+    }
   }
   return used;
 }
@@ -675,9 +688,10 @@ function faultPointsFor(
   index: DatasetIndex,
   d: DetectedIncident,
   incidentId: string,
-  complaints: CustomerComplaint[],
+  complaintIdx: number[],
   cursor: number
 ): FaultPoint[] {
+  const complaints = complaintIdx.map(ci => index.dataset.complaints[ci]);
   const { events } = index.dataset;
   const visible = d.eventIdx.filter(i => index.eventTimes[i] <= cursor);
   const lastOutage = (filter: (i: number) => boolean) => Math.max(...visible.filter(filter).map(i => index.eventTimes[i]));
@@ -712,16 +726,16 @@ function faultPointsFor(
             : undefined,
       }),
     ];
-    for (const c of complaints) {
-      if (points.some(p => p.assetId === `M-${c.meterId}`)) continue;
-      const restoredAt = firstRestore(index, [index.eventsByMeter.get(c.meterId)], index.complaintTimes[index.dataset.complaints.indexOf(c)], cursor);
+    complaints.forEach((c, k) => {
+      if (points.some(p => p.assetId === `M-${c.meterId}`)) return;
+      const restoredAt = firstRestore(index, [index.eventsByMeter.get(c.meterId)], index.complaintTimes[complaintIdx[k]], cursor);
       points.push(
         point(`M-${c.meterId}`, 'CUSTOMER', 'DOWNSTREAM', `Klientas ${c.meterId} (${c.subTopic})`, {
           ...telemetry(restoredAt, false),
           dataField: fieldDone(c),
         })
       );
-    }
+    });
     return points;
   }
 
@@ -762,9 +776,9 @@ function faultPointsFor(
   }
 
   // Complaints about this outage become customer points of their own
-  for (const c of complaints) {
-    if (points.some(p => p.assetId === `M-${c.meterId}`)) continue;
-    const ci = index.dataset.complaints.indexOf(c);
+  complaints.forEach((c, k) => {
+    if (points.some(p => p.assetId === `M-${c.meterId}`)) return;
+    const ci = complaintIdx[k];
     points.push(
       point(`M-${c.meterId}`, 'CUSTOMER', 'DOWNSTREAM', `Klientas ${c.meterId} (${c.subTopic})`, {
         ...telemetry(firstRestore(index, [index.eventsByMeter.get(c.meterId)], index.complaintTimes[ci], cursor), false),
@@ -774,7 +788,7 @@ function faultPointsFor(
             : undefined,
       })
     );
-  }
+  });
   return points;
 }
 
@@ -785,7 +799,8 @@ function toIncident(index: DatasetIndex, d: DetectedIncident, cursor: number): I
   // closes the incident: closure needs per-point evidence (see faultClosure.ts)
   const powerBack = d.restoredAt !== null && d.restoredAt <= cursor;
   const visibleEvents = d.eventIdx.filter(i => index.eventTimes[i] <= cursor);
-  const complaints = d.complaintIdx.filter(ci => index.complaintTimes[ci] <= cursor).map(ci => allComplaints[ci]);
+  const complaintIdx = d.complaintIdx.filter(ci => index.complaintTimes[ci] <= cursor);
+  const complaints = complaintIdx.map(ci => allComplaints[ci]);
   const meters = new Set(visibleEvents.map(i => events[i][1]));
   const transformers = new Set(visibleEvents.map(i => events[i][2]));
   const counts: Partial<Record<TelemetryEventType, number>> = {};
@@ -902,7 +917,7 @@ function toIncident(index: DatasetIndex, d: DetectedIncident, cursor: number): I
       ? `~${etaMinutes} min.`
       : 'Terminas viršytas',
     restoredAt: powerBack ? toLocalIso(d.restoredAt!) : undefined,
-    faultPoints: faultPointsFor(index, d, id, complaints, cursor),
+    faultPoints: faultPointsFor(index, d, id, complaintIdx, cursor),
     inferredFailureAsset: name,
     recommendedAction,
     supportingSignalsCount: visibleEvents.length + complaints.length,
@@ -922,6 +937,9 @@ export function incidentsAtCursor(index: DatasetIndex, day: DayIncidents, cursor
   return day.detected.filter(d => d.start <= cursor).map(d => toIncident(index, d, cursor));
 }
 
+/** Repair time assumed for outages the meters never see restored (they wait for a crew). */
+const ASSUMED_REPAIR = 6 * HOUR;
+
 /** Time of the day with the most simultaneously active incidents (default replay position). */
 export function peakTime(day: DayIncidents): number {
   const end = day.day.startMs + DAY - MINUTE;
@@ -929,7 +947,7 @@ export function peakTime(day: DayIncidents): number {
   let best = end;
   let bestCount = -1;
   for (let t = day.day.startMs; t <= end; t += 15 * MINUTE) {
-    const active = day.detected.filter(d => d.start <= t && (d.restoredAt === null || d.restoredAt > t)).length;
+    const active = day.detected.filter(d => d.start <= t && (d.restoredAt ?? d.start + ASSUMED_REPAIR) > t).length;
     if (active > bestCount) {
       bestCount = active;
       best = t;

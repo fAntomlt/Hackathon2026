@@ -177,7 +177,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
           Restoration Prioritization Algorithm Methodology
         </h3>
         <p className="text-slate-300 font-sans leading-relaxed text-[11px]">
-          The Storm AI Commander scoring engine applies Multi-Criteria Decision Analysis (MCDA) to avoid arbitrary ad-hoc dispatching during storm crises:
+          The Audra 404 scoring engine applies Multi-Criteria Decision Analysis (MCDA) to avoid arbitrary ad-hoc dispatching during storm crises:
         </p>
         <div className="grid grid-cols-1 md:grid-cols-5 gap-2 pt-1 font-mono text-[10px]">
           <div className="p-2 rounded bg-slate-950 border border-slate-800">

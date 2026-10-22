@@ -81,7 +81,7 @@ app.post('/api/ai/advisor-explain', async (req, res) => {
   }
 
   const prompt = `
-You are the Senior Power Grid Dispatch AI Advisor in the Storm AI Commander control room during a severe storm in Lithuania.
+You are the Senior Power Grid Dispatch AI Advisor in the Audra 404 control room during a severe storm in Lithuania.
 Analyze this restoration incident and provide a grounded, technically precise operational briefing for the senior dispatcher.
 
 Incident Data:
@@ -150,7 +150,7 @@ app.post('/api/ai/ask', async (req, res) => {
   }
 
   const prompt = `
-You are Storm AI Commander, an intelligent grid restoration assistant for electricity distribution dispatchers in Lithuania.
+You are Audra 404, an intelligent grid restoration assistant for electricity distribution dispatchers in Lithuania.
 Current Control Room Operational Status:
 - Total Active Outages: ${operationalSummary?.activeOutages ?? 4}
 - Total Customers Without Power: ${operationalSummary?.unservedCustomers ?? 2840}
@@ -171,7 +171,7 @@ Provide a direct, factual, expert answer (100-180 words) tailored to a distribut
         model: 'gemini-3.8-flash',
         contents: prompt,
         config: {
-          systemInstruction: 'You are Storm AI Commander dispatch copilot. Provide concise, crisp, professional grid dispatch advice.',
+          systemInstruction: 'You are Audra 404 dispatch copilot. Provide concise, crisp, professional grid dispatch advice.',
           temperature: 0.2,
         },
       });
@@ -226,7 +226,7 @@ async function startServer() {
   }
 
   app.listen(port, () => {
-    console.log(`Storm AI Commander server listening on port ${port}`);
+    console.log(`Audra 404 server listening on port ${port}`);
   });
 }
 

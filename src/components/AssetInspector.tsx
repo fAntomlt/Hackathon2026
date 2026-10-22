@@ -29,6 +29,8 @@ interface AssetInspectorProps {
   nearestCrews?: CrewDistance[];
   // Plans the crew to this object's fault (only offered when the object has an open incident)
   onDispatchCrew?: (crewId: string) => void;
+  // A crew already on this fault (e.g. "JUR-1 vietoje, baigs 12:41")
+  handledBy?: string;
 }
 
 export const AssetInspector: React.FC<AssetInspectorProps> = ({
@@ -38,6 +40,7 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
   onSelectNode,
   nearestCrews = [],
   onDispatchCrew,
+  handledBy,
 }) => {
   if (!asset) return null;
 
@@ -160,8 +163,12 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
             <div className="text-[10px] uppercase text-cyan-400 font-bold flex items-center gap-1">
               <Truck className="w-3 h-3" /> Artimiausios brigados
             </div>
+            {handledBy && (
+              <div className="p-1.5 rounded border border-amber-500/40 bg-amber-500/10 text-[10.5px] text-amber-200">Gedimą jau šalina: {handledBy}</div>
+            )}
             {nearestCrews.map((c, i) => {
-              const available = c.crew.status === 'AVAILABLE';
+              // With automatic dispatch every crew is busy: it takes this job when its current one is done
+              const available = c.crew.status === 'AVAILABLE' || Boolean(c.freeLabel);
               return (
                 <div
                   key={c.crew.id}
@@ -174,6 +181,7 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
                       {c.crew.callSign}
                       {i === 0 && available && <span className="ml-1.5 text-[9px] font-normal text-cyan-300">rekomenduojama</span>}
                       {!available && <span className="ml-1.5 text-[9px] font-normal text-amber-300">užimta</span>}
+                      {c.freeLabel && <span className="ml-1.5 text-[9px] font-normal text-amber-300">{c.freeLabel}</span>}
                     </div>
                     <div className="text-[10px] text-slate-400 truncate">{c.crew.members.map(m => m.name).join(', ')}</div>
                   </div>
@@ -185,7 +193,7 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
                     <button
                       onClick={() => onDispatchCrew(c.crew.id)}
                       className="px-2 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-bold shrink-0"
-                      title="Įtraukti šį gedimą į brigados maršrutą (siuntimas – skiltyje „Brigados ir rangovai“)"
+                      title="Įtraukti šį gedimą į brigados planą pirmuoju (patvirtinama skiltyje „Brigados ir rangovai“)"
                     >
                       Siųsti
                     </button>

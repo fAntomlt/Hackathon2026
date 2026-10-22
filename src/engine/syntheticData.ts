@@ -1,6 +1,9 @@
 import { Crew, CustomerComplaint } from '../types/grid';
 import { INITIAL_CREWS } from '../data/lithuaniaGridData';
-import { Dataset, DatasetCriticalFacility, eventTypeForName, parseLocal, toLocalIso } from './datasetEngine';
+import { Dataset, DatasetCriticalFacility, DatasetEvent, eventTypeForName, parseLocal, toLocalIso } from './datasetEngine';
+import { TelemetryEventType } from '../types/grid';
+
+type TelemetryEventTypeName = TelemetryEventType;
 
 /**
  * Synthetic additions for demonstrating the map with more activity: crews in every region and
@@ -26,37 +29,59 @@ const FIRST_NAMES = ['Tomas', 'Mantas', 'Darius', 'Andrius', 'Paulius', 'Karolis
 const LAST_NAMES = ['Jankauskas', 'Petrauskas', 'Kazlauskas', 'Stankevičius', 'Vasiliauskas', 'Žukauskas', 'Butkus', 'Paulauskas', 'Urbonas', 'Navickas', 'Kavaliauskas', 'Ramanauskas', 'Pocius', 'Adomaitis'];
 const SOURCES = ['Mobilioji programėlė', 'Telefonu', 'Savitarna', 'www.eso.lt', 'El. paštas'];
 
-/** Crews per dataset region: two for regions with many substations, one elsewhere. */
+const CONTRACTORS = ['UAB „Elektros tinklų statyba“', 'UAB „Tetas“', 'UAB „Vilniaus energetikos montažas“', 'UAB „Kauno elektros linijos“'];
+
+// Short unique call-sign code per region ("Vilnius" VIL, "Vilkaviškis" VIK)
+function regionCodes(names: string[]): Map<string, string> {
+  const codes = new Map<string, string>();
+  const used = new Set<string>();
+  for (const name of names) {
+    const plain = name.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    let code = plain.slice(0, 3);
+    for (let k = 3; used.has(code) && k < plain.length; k++) code = plain.slice(0, 2) + plain[k];
+    used.add(code);
+    codes.set(name, code);
+  }
+  return codes;
+}
+
+/**
+ * Storm-time crews for the whole country: in every region (data regions and the rest of Lithuania)
+ * two or three ESO operative crews plus a contractor crew – about 150 crews in all.
+ */
 export function syntheticCrews(dataset: Dataset): Crew[] {
   const r = rng(7);
   const crews: Crew[] = [];
-  dataset.regions.forEach((region, i) => {
-    const substations = dataset.substations.filter(s => s.regionId === region.id).length;
-    const count = substations >= 8 ? 2 : 1;
+  const all: { name: string; lat: number; lng: number; substations: number }[] = [
+    ...dataset.regions.map(rg => ({ ...rg, substations: dataset.substations.filter(s => s.regionId === rg.id).length })),
+    ...OTHER_REGIONS.filter(([name]) => !dataset.regions.some(rg => rg.name === name)).map(([name, lat, lng, subs]) => ({ name, lat, lng, substations: subs * 2 })),
+  ];
+  const codes = regionCodes(all.map(a => a.name));
+  all.forEach((region, i) => {
+    const eso = region.substations >= 16 ? 4 : region.substations >= 8 ? 2 : 2;
+    const count = eso + 1;
+    const code = codes.get(region.name)!;
     for (let k = 0; k < count; k++) {
+      const contractor = k === eso;
       const template = INITIAL_CREWS[(i + k) % INITIAL_CREWS.length];
-      const code = region.name.slice(0, 3).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+      // Two drivers per crew
+      const [a, b] = [0, 1].map(() => `${pick(r, FIRST_NAMES)} ${pick(r, LAST_NAMES)}`);
+      const angle = (2 * Math.PI * k) / count + r();
       crews.push({
         ...template,
-        id: `CREW-SYN-${code}-${k + 1}`,
-        name: `${region.name} operatyvinė brigada ${k + 1}`,
-        callSign: `${code}-${k + 1}`,
-        ...(() => {
-          // Two drivers per crew
-          const [a, b] = [0, 1].map(() => `${pick(r, FIRST_NAMES)} ${pick(r, LAST_NAMES)}`);
-          return {
-            leader: a,
-            membersCount: 2,
-            members: [
-              { name: a, role: 'Vairuotojas (brigados vadovas)' },
-              { name: b, role: 'Vairuotojas' },
-            ],
-          };
-        })(),
+        id: contractor ? `CREW-SYN-${code}-R` : `CREW-SYN-${code}-${k + 1}`,
+        name: contractor ? `${CONTRACTORS[i % CONTRACTORS.length]} (rangovas, ${region.name})` : `${region.name} operatyvinė brigada ${k + 1}`,
+        callSign: contractor ? `R-${code}` : `${code}-${k + 1}`,
+        leader: a,
+        membersCount: 2,
+        members: [
+          { name: a, role: 'Vairuotojas (brigados vadovas)' },
+          { name: b, role: 'Vairuotojas' },
+        ],
         currentLocation: `${region.name} bazė`,
-        // Bases a few km from the regional station, on alternating sides
-        lat: region.lat + (k ? -0.025 : 0.02) + (r() - 0.5) * 0.01,
-        lng: region.lng + (k ? 0.035 : -0.03) + (r() - 0.5) * 0.01,
+        // Bases a few km around the regional station
+        lat: region.lat + Math.sin(angle) * 0.03,
+        lng: region.lng + Math.cos(angle) * 0.045,
         status: 'AVAILABLE',
         assignedIncidentId: undefined,
         estimatedTravelTimeMinutes: 10 + Math.floor(r() * 30),
@@ -109,9 +134,9 @@ const OTHER_REGIONS: [string, number, number, number][] = [
 ];
 
 /**
- * A synthetic, fault-free distribution network for the parts of Lithuania the data doesn't cover,
- * so the map shows a country-wide grid. Same structure as the real data (110 kV station →
- * 10 kV substations → feeders → transformers); no meter events, so no incidents.
+ * A synthetic distribution network for the parts of Lithuania the data doesn't cover, so the map
+ * shows a country-wide grid. Same structure as the real data (110 kV station → 10 kV substations →
+ * feeders → transformers); meter events for it come from withSyntheticStorm().
  */
 export function withSyntheticNetwork(dataset: Dataset): Dataset {
   const r = rng(99);
@@ -126,16 +151,18 @@ export function withSyntheticNetwork(dataset: Dataset): Dataset {
     const code = name.slice(0, 2);
     const regionId = `REG-SYN-${name}`;
     regions.push({ id: regionId, name, lat, lng });
-    for (let si = 0; si < subCount; si++) {
+    for (let si = 0; si < subCount * 2; si++) {
       const subName = `${code}-S${400 + si}`;
       const subId = `SUB-SYN-${name}-${si}`;
       substations.push({ id: subId, name: subName, regionId });
-      for (let fi = 0; fi < 3; fi++) {
+      const feederCount = 4 + Math.floor(r() * 2);
+      for (let fi = 0; fi < feederCount; fi++) {
         const feederId = `F-SYN-${name}-${si}-${fi}`;
         feeders.push({ id: feederId, name: `L-${(fi + 1) * 100} ${name}`, substationId: subId });
-        const trCount = 6 + Math.floor(r() * 7);
+        const trCount = 10 + Math.floor(r() * 9);
         for (let ti = 0; ti < trCount; ti++) {
-          const meters = 2 + Math.floor(r() * 4);
+          // Customers per TP (rural 10/0.4 kV substations serve a few dozen)
+          const meters = 20 + Math.floor(r() * 41);
           const threePhase = Math.round(meters * (0.6 + r() * 0.35));
           transformers.push({
             id: `TR-SYN-${++serial}`,
@@ -290,4 +317,163 @@ export function withSyntheticCriticalFacilities(dataset: Dataset): Dataset {
     usedRegions.add(region);
   }
   return { ...dataset, criticalFacilities: [...(dataset.criticalFacilities ?? []), ...facilities] };
+}
+
+const GENITIVE_OTHER: Record<string, string> = {
+  Vilnius: 'Vilniaus', Kaunas: 'Kauno', Klaipėda: 'Klaipėdos', Šiauliai: 'Šiaulių', Panevėžys: 'Panevėžio', Alytus: 'Alytaus',
+  Marijampolė: 'Marijampolės', Tauragė: 'Tauragės', Telšiai: 'Telšių', Mažeikiai: 'Mažeikių', Biržai: 'Biržų', Rokiškis: 'Rokiškio',
+  Zarasai: 'Zarasų', Visaginas: 'Visagino', Ignalina: 'Ignalinos', Varėna: 'Varėnos', Druskininkai: 'Druskininkų',
+  Šalčininkai: 'Šalčininkų', Lazdijai: 'Lazdijų', Prienai: 'Prienų', Vilkaviškis: 'Vilkaviškio', Šakiai: 'Šakių',
+  Jurbarkas: 'Jurbarko', Šilutė: 'Šilutės', Kretinga: 'Kretingos', Plungė: 'Plungės', Skuodas: 'Skuodo', Akmenė: 'Akmenės',
+  Joniškis: 'Joniškio', Pakruojis: 'Pakruojo', Radviliškis: 'Radviliškio', Kelmė: 'Kelmės', Pasvalys: 'Pasvalio',
+  Kupiškis: 'Kupiškio', Anykščiai: 'Anykščių',
+};
+
+const STORM_FACILITIES: FacilityTemplate[] = [
+  ['HOSPITAL', 'ligoninė', 1, 6],
+  ['WATER_SUPPLY', 'vandenvietė', 1, undefined],
+  ['DIALYSIS', 'dializės centras', 1, 4],
+  ['FIRE_RESCUE', 'priešgaisrinė gelbėjimo tarnyba', 1, 12],
+  ['EMERGENCY_DISPATCH', 'GMP stotis', 1, 10],
+  ['ELDERLY_CARE', 'slaugos namai', 2, 3],
+  ['WATER_SUPPLY', 'nuotekų siurblinė', 2, undefined],
+  ['EMERGENCY_DISPATCH', 'policijos komisariatas', 2, 8],
+  ['ELDERLY_CARE', 'socialinės globos namai', 2, 2],
+];
+
+/**
+ * A country-wide storm on the data's storm day, over the synthetic network: a front moving from the
+ * coast (≈05:30) to the east (≈10:30) knocks out whole 10 kV substations, feeder sections (every TP
+ * downstream of the damaged span) and single TPs, with more trees falling for a few hours after the
+ * front. Meters of the affected TPs report Power Down / Voltage missing; some feeders come back on
+ * their own (reclosers, remote switching), the rest only after a crew repairs them (see the dispatch
+ * simulation). Customers call about part of the outages. At the peak this is ~30,000 fault points
+ * and up to ~500,000 customers without power. Ids start with "SYN" / "CF-STORM-".
+ */
+export function withSyntheticStorm(dataset: Dataset): Dataset {
+  const r = rng(2026);
+  const types = dataset.eventNames.map(eventTypeForName);
+  const nameIdx = (want: string, fallback: TelemetryEventTypeName) => {
+    const i = dataset.eventNames.findIndex(n => n === want);
+    return i >= 0 ? i : types.findIndex(t => t === fallback);
+  };
+  const POWER_DOWN = nameIdx('Power Down', 'POWER_DOWN');
+  const POWER_UP = nameIdx('Power Up', 'POWER_UP');
+  const PHASE_MISSING = nameIdx('Voltage L1 missing', 'VOLTAGE_MISSING');
+  if (POWER_DOWN < 0 || POWER_UP < 0) return dataset;
+
+  // The storm day: the data's day with the most outage signals
+  const perDay = new Map<string, number>();
+  dataset.events.forEach(([ts, , , n]) => {
+    if (types[n] === 'POWER_DOWN' || types[n] === 'VOLTAGE_MISSING') perDay.set(ts.slice(0, 10), (perDay.get(ts.slice(0, 10)) ?? 0) + 1);
+  });
+  const stormDay = [...perDay.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!stormDay) return dataset;
+  const dayStart = parseLocal(`${stormDay}T00:00:00`);
+
+  const regionById = new Map(dataset.regions.map(rg => [rg.id, rg]));
+  const subsByRegion = new Map<string, string[]>();
+  dataset.substations.forEach(sub => sub.id.startsWith('SUB-SYN-') && (subsByRegion.get(sub.regionId) ?? subsByRegion.set(sub.regionId, []).get(sub.regionId)!).push(sub.id));
+  const feedersBySub = new Map<string, string[]>();
+  dataset.feeders.forEach(f => (feedersBySub.get(f.substationId) ?? feedersBySub.set(f.substationId, []).get(f.substationId)!).push(f.id));
+  const trsByFeeder = new Map<string, typeof dataset.transformers>();
+  dataset.transformers.forEach(t => (trsByFeeder.get(t.feederId) ?? trsByFeeder.set(t.feederId, []).get(t.feederId)!).push(t));
+  const feederById = new Map(dataset.feeders.map(f => [f.id, f]));
+
+  const events: DatasetEvent[] = [];
+  const complaints: CustomerComplaint[] = [];
+  const meterIds = (tr: { id: string; meters: number }, n: number) => {
+    const start = Math.floor(r() * tr.meters);
+    return Array.from({ length: Math.min(n, tr.meters) }, (_, k) => `${tr.id.replace('TR-SYN-', 'SM')}-${(start + k) % tr.meters}`);
+  };
+  const regionName = (regionId: string) => regionById.get(regionId)?.name ?? '';
+
+  // One outage of a set of TPs at time `at`: meter signals, maybe an automatic restoration, complaints
+  const outage = (trs: typeof dataset.transformers, at: number, metersPerTr: () => number, autoRestoreShare: number, region: string) => {
+    const restoreAt = r() < autoRestoreShare ? at + (8 + Math.floor(r() * 70)) * MINUTE : null;
+    for (const tr of trs) {
+      const meters = meterIds(tr, metersPerTr());
+      meters.forEach((m, k) => {
+        const t = at + Math.floor(r() * 6 * MINUTE);
+        events.push([toLocalIso(t), m, tr.id, k % 4 === 3 && PHASE_MISSING >= 0 ? PHASE_MISSING : POWER_DOWN]);
+        if (restoreAt) events.push([toLocalIso(restoreAt + Math.floor(r() * 3 * MINUTE)), m, tr.id, POWER_UP]);
+      });
+      if (r() < 0.3) {
+        const m = meters[0];
+        const registered = at + (4 + Math.floor(r() * 40)) * MINUTE;
+        const feeder = feederById.get(tr.feederId);
+        const roll = r();
+        complaints.push({
+          id: `SYN-ST-${complaints.length + 1}`,
+          requestId: `SYN-ST-${complaints.length + 1}`,
+          registeredAt: toLocalIso(registered),
+          respondedAt: toLocalIso(registered + (5 + Math.floor(r() * 60)) * MINUTE),
+          completedAt: null,
+          meterId: m,
+          transformerId: tr.id,
+          source: pick(r, SOURCES),
+          status: 'Vykdoma',
+          topic: 'Gedimai',
+          subTopic: roll < 0.03 ? 'Nutrūkęs laidas' : roll < 0.13 ? 'Dingo viena fazė' : 'Nėra elektros',
+          department: region,
+          address: [region, feeder?.name, tr.name, tr.lvFeederName].filter(Boolean).join(', '),
+        });
+      }
+    }
+  };
+
+  for (const [regionId, subs] of subsByRegion) {
+    const region = regionById.get(regionId)!;
+    // Front from the coast (lng ≈ 21) at 05:30 to the east (lng ≈ 26.5) at 10:30
+    const front = dayStart + 5.5 * 60 * MINUTE + ((region.lng - 21) / 5.5) * 5 * 60 * MINUTE;
+    const intensity = 0.45 + r() * 0.55;
+    // Most damage when the front passes, more trees falling for up to 4 hours after it
+    const hit = () => front + (r() < 0.65 ? r() * 50 : 50 + r() * 190) * MINUTE;
+    for (const subId of subs) {
+      const feeders = feedersBySub.get(subId) ?? [];
+      if (r() < 0.05 * intensity) {
+        // Whole 10 kV substation out: all its feeders at once
+        outage(feeders.flatMap(f => trsByFeeder.get(f) ?? []), hit(), () => 2, 0.25, region.name);
+        continue;
+      }
+      for (const feederId of feeders) {
+        const trs = trsByFeeder.get(feederId) ?? [];
+        if (r() < 0.72 * intensity) {
+          // Damaged span: every TP downstream of it loses supply
+          const from = Math.floor(r() * trs.length * 0.5);
+          outage(trs.slice(from), hit(), () => 2 + Math.floor(r() * 2), 0.3, region.name);
+          // and single TPs upstream of it can fail too
+          trs.slice(0, from).forEach(tr => r() < 0.16 * intensity && outage([tr], hit() + 30 * MINUTE, () => 8 + Math.floor(r() * 16), 0.1, region.name));
+        } else {
+          trs.forEach(tr => r() < 0.3 * intensity && outage([tr], hit(), () => 8 + Math.floor(r() * 16), 0.1, region.name));
+        }
+      }
+    }
+  }
+
+  // Critical customers on the synthetic network (hospitals, water supply, …), roughly one per 120 TPs
+  const facilities: DatasetCriticalFacility[] = [];
+  dataset.transformers.forEach(tr => {
+    if (!tr.id.startsWith('TR-SYN-') || r() > 1 / 120) return;
+    const feeder = feederById.get(tr.feederId);
+    const sub = feeder && dataset.substations.find(s => s.id === feeder.substationId);
+    const name = sub ? regionName(sub.regionId) : '';
+    const [type, label, level, backup] = pick(r, STORM_FACILITIES);
+    facilities.push({
+      id: `CF-STORM-${facilities.length + 1}`,
+      name: `${GENITIVE_OTHER[name] ?? name} ${label}`,
+      type,
+      importanceLevel: level,
+      transformerId: tr.id,
+      backupGeneratorHours: backup,
+    });
+  });
+
+  const byTime = <T,>(list: T[], key: (x: T) => string) => list.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+  return {
+    ...dataset,
+    events: byTime([...dataset.events, ...events], e => e[0]),
+    complaints: byTime([...dataset.complaints, ...complaints], c => c.registeredAt),
+    criticalFacilities: [...(dataset.criticalFacilities ?? []), ...facilities],
+  };
 }

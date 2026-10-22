@@ -11,7 +11,8 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "check:priority": "tsx scripts/check-priority-model.ts",
-    "check:closure": "tsx scripts/check-fault-closure.ts"
+    "check:closure": "tsx scripts/check-fault-closure.ts",
+    "check:dispatch": "tsx scripts/check-dispatch.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
