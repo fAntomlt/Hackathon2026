@@ -11,9 +11,9 @@ import {
 /** Small views for the priority model (Storm_AI_Commander_prioritetu_modelis.xlsx). */
 
 export const PRIORITY_CLASS_STYLE: Record<PriorityClass, string> = {
-  P1: 'bg-red-500 text-white',
-  P2: 'bg-orange-400 text-slate-950',
-  P3: 'bg-amber-200 text-slate-950',
+  P1: 'bg-red-500/90 text-white',
+  P2: 'bg-orange-500/85 text-white',
+  P3: 'bg-amber-300/90 text-slate-950',
   P4: 'bg-slate-600 text-slate-100',
 };
 
@@ -39,22 +39,29 @@ export const PrioritySummary: React.FC<{
   const active = incidents.filter(i => i.status !== 'Restored' && i.status !== 'Closed');
   const count = (cls: PriorityClass) => active.filter(i => i.priority?.priorityClass === cls).length;
   const escalations = active.filter(i => i.priority?.safetyEscalation).length;
+  const tab = (key: PriorityClass | null, label: string, n: number, dot?: string) => (
+    <button
+      key={label}
+      onClick={() => onFilter(key)}
+      className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-sans transition-colors ${
+        filter === key ? 'bg-sky-500/15 text-sky-200 ring-1 ring-sky-500/40' : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
+      }`}
+      title={key ? PRIORITY_CLASS_LABEL[key] : 'Visi aktyvūs gedimai'}
+    >
+      {dot && <span className={`w-2 h-2 rounded-sm ${dot}`} />}
+      {label}
+      <span className="font-mono text-slate-500">{n}</span>
+    </button>
+  );
   return (
-    <div className="flex items-center gap-1 text-[10px] font-mono">
-      {(['P1', 'P2', 'P3', 'P4'] as const).map(cls => (
-        <button
-          key={cls}
-          onClick={() => onFilter(filter === cls ? null : cls)}
-          className={`px-1.5 py-0.5 rounded font-bold transition-opacity ${PRIORITY_CLASS_STYLE[cls]} ${
-            filter && filter !== cls ? 'opacity-30' : ''
-          }`}
-          title={`${PRIORITY_CLASS_LABEL[cls]} – rodyti tik ${cls}`}
-        >
-          {cls} {count(cls)}
-        </button>
-      ))}
+    <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#0a111f] border border-[#1a2740]">
+      {tab(null, 'Visi', active.length)}
+      {tab('P1', 'P1', count('P1'), 'bg-red-500')}
+      {tab('P2', 'P2', count('P2'), 'bg-orange-400')}
+      {tab('P3', 'P3', count('P3'), 'bg-amber-200')}
+      {tab('P4', 'P4', count('P4'), 'bg-slate-500')}
       {escalations > 0 && (
-        <span className="flex items-center gap-0.5 text-red-400 ml-1" title="Skubūs saugos įvertinimai">
+        <span className="flex items-center gap-0.5 px-1.5 text-[11px] text-red-400" title="Skubūs saugos įvertinimai">
           <AlertTriangle className="w-3 h-3" />
           {escalations}
         </span>

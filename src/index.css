@@ -2,7 +2,7 @@
 
 @layer base {
   body {
-    background-color: #070d18;
+    background-color: #070c17;
     color: #e2e8f0;
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
@@ -180,4 +180,68 @@
 }
 .storm-route-stop.done {
   background: #10b981;
+}
+
+/* ---- Dashboard chrome (header / sidebar / timeline) ---- */
+.leaflet-container {
+  background: #070c17 !important;
+}
+.leaflet-control-scale-line {
+  background: rgba(11, 19, 34, 0.85) !important;
+  border-color: #475569 !important;
+  color: #94a3b8 !important;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px !important;
+}
+.leaflet-bottom.leaflet-left {
+  margin-bottom: 4px;
+}
+
+.storm-checkbox {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  border: 1.5px solid #334766;
+  background: #0f1a2e;
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.storm-checkbox:checked {
+  background: #0ea5e9;
+  border-color: #0ea5e9;
+}
+.storm-checkbox:checked::after {
+  content: '';
+  width: 8px;
+  height: 4px;
+  border-left: 2px solid #07101f;
+  border-bottom: 2px solid #07101f;
+  transform: rotate(-45deg) translate(1px, -1px);
+}
+
+.storm-timeline {
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: #22324f;
+  cursor: pointer;
+}
+.storm-timeline::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #38bdf8;
+  border: 2px solid #07101f;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25);
+}
+.storm-timeline::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #38bdf8;
+  border: 2px solid #07101f;
 }

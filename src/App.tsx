@@ -36,7 +36,9 @@ import {
   buildGrid,
   telemetryUntil,
 } from './engine/datasetEngine';
-import { Header, DataMode } from './components/Header';
+import { Header, DataMode, DemoStageControls } from './components/Header';
+import { MapSidebar, MapLayers, DEFAULT_MAP_LAYERS } from './components/MapSidebar';
+import { KpiExtras } from './components/KpiBar';
 import { DatasetTimeline } from './components/DatasetTimeline';
 import { KpiBar } from './components/KpiBar';
 import { LithuaniaMap, MapFocusRequest } from './components/LithuaniaMap';
@@ -71,6 +73,8 @@ export default function App() {
     const timer = setInterval(() => setDemoNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
+
+  const [mapLayers, setMapLayers] = useState<MapLayers>(DEFAULT_MAP_LAYERS);
 
   // Map fly-to requests (set on user selection only, so recomputing data never moves the map)
   const [focusRequest, setFocusRequest] = useState<MapFocusRequest | null>(null);
@@ -482,6 +486,24 @@ export default function App() {
     setSelectedIncident(rankedIncidents.find(i => i.status !== 'Restored' && i.status !== 'Closed') ?? rankedIncidents[0]);
   }, [rankedIncidents, selectedIncident]);
 
+  // Extra KPI tiles: priority counts and damaged network elements (network totals from the dataset or demo grid)
+  const kpiExtras = useMemo<KpiExtras>(() => {
+    const active = rankedIncidents.filter(i => i.status !== 'Restored' && i.status !== 'Closed');
+    const count = (pred: (n: GridNode) => boolean) => nodes.filter(pred).length;
+    return {
+      p1: active.filter(i => i.priority?.priorityClass === 'P1').length,
+      p2: active.filter(i => i.priority?.priorityClass === 'P2').length,
+      safetyEscalations: active.filter(i => i.priority?.safetyEscalation).length,
+      faultedFeeders: active.filter(i => i.assetType === 'FEEDER').length,
+      totalFeeders: dataMode === 'EXCEL' && datasetIndex ? datasetIndex.feeders.size : count(n => n.type === 'FEEDER'),
+      faultedStations: active.filter(i => i.assetType === 'SUBSTATION' || i.assetType === 'TRANSFORMER').length,
+      totalStations:
+        dataMode === 'EXCEL' && datasetIndex
+          ? datasetIndex.substations.size + datasetIndex.transformers.size
+          : count(n => n.type === 'SUBSTATION' || n.type === 'TRANSFORMER'),
+    };
+  }, [rankedIncidents, nodes, dataMode, datasetIndex]);
+
   // Priority class of each active incident asset, for map emphasis
   const priorityByAsset = useMemo(
     () =>
@@ -619,42 +641,15 @@ export default function App() {
   };
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-[#080d19] text-slate-100 overflow-hidden font-sans">
+    <div className="flex flex-col h-screen w-screen bg-[#070c17] text-slate-100 overflow-hidden font-sans">
       {/* 1. Sleek Top Bar */}
       <Header
-        currentStage={currentStage}
-        isPlaying={isPlaying}
-        onPlayToggle={() => setIsPlaying(!isPlaying)}
-        onSelectStage={setCurrentStage}
-        onNextStage={() => {
-          setCurrentStage(prev => (prev < 6 ? ((prev + 1) as SimulationStage) : prev));
-        }}
-        onReset={() => {
-          setIsPlaying(false);
-          setCurrentStage(1);
-        }}
         onOpenImport={() => setIsImportModalOpen(true)}
         onOpenTelemetryLog={() => setIsTelemetryModalOpen(true)}
         dataMode={dataMode}
         onDataModeChange={handleDataModeChange}
         isDatasetAvailable={Boolean(datasetIndex)}
-        datasetControls={
-          datasetIndex && (
-            <DatasetTimeline
-              days={datasetIndex.days}
-              selectedDate={selectedDate}
-              onSelectDate={handleSelectDate}
-              cursorMs={cursorMs}
-              onCursorChange={setCursorMs}
-              isPlaying={isPlaying}
-              onPlayToggle={() => setIsPlaying(!isPlaying)}
-              onJumpToPeak={() => {
-                setIsPlaying(false);
-                if (dayIncidents) setCursorMs(peakTime(dayIncidents));
-              }}
-            />
-          )
-        }
+        dataTimeLabel={dataMode === 'EXCEL' && selectedDate ? `${selectedDate} ${formatClockMs(cursorMs)}` : undefined}
       />
       {datasetError && dataMode === 'DEMO' && !datasetIndex && (
         <div className="px-4 py-1 text-[11px] font-mono text-amber-300 bg-amber-500/10 border-b border-amber-500/20">
@@ -665,13 +660,22 @@ export default function App() {
       {/* 2. Light & Uncluttered KPI Bar */}
       <KpiBar
         kpis={kpis}
+        extras={kpiExtras}
         stormFront={dataMode === 'EXCEL' ? (stormCenters ?? []).map(c => c.label.split(':')[0]) : undefined}
       />
 
       {/* 3. Main Operational Canvas */}
       <div className="flex-1 flex overflow-hidden relative">
-        {/* CENTER / DOMINANT: Lithuania map */}
-        <div className="flex-1 h-full relative">
+        {/* LEFT: map layers and legend */}
+        <MapSidebar
+          layers={mapLayers}
+          onChange={setMapLayers}
+          schematicNote={dataMode === 'EXCEL' ? 'Objektų vietos schematinės: duomenyse nėra koordinačių, objektai išdėstyti aplink savo regioną.' : undefined}
+        />
+
+        {/* CENTER: map + timeline */}
+        <div className="flex-1 min-w-0 flex flex-col">
+        <div className="flex-1 min-h-0 relative">
           <LithuaniaMap
             nodes={nodes}
             links={links}
@@ -703,7 +707,7 @@ export default function App() {
             onCrewClick={handleCrewClick}
             regions={dataMode === 'EXCEL' ? datasetIndex?.dataset.regions : undefined}
             stormCenters={stormCenters}
-            schematicNote={dataMode === 'EXCEL' ? 'Objektų vietos schematinės (duomenyse nėra koordinačių)' : undefined}
+            layers={mapLayers}
             resetViewKey={dataMode}
           />
 
@@ -738,7 +742,7 @@ export default function App() {
           {/* Toggle Button to Collapse/Expand Right Panel */}
           <button
             onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-            className="absolute top-3 right-3 z-30 p-2 rounded-lg bg-[#0f172a]/90 backdrop-blur-md border border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800 shadow-md transition-colors"
+            className="absolute top-3 right-3 z-[1000] p-2 rounded-md bg-[#0b1322]/90 backdrop-blur border border-[#22324f] text-slate-300 hover:text-white hover:bg-white/5 shadow-lg transition-colors"
             title={isSidebarOpen ? 'Paslėpti valdymo skydą' : 'Rodyti valdymo skydą'}
           >
             {isSidebarOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
@@ -755,9 +759,41 @@ export default function App() {
           )}
         </div>
 
+        {/* Timeline: replay in data mode, scenario stages in demo mode */}
+        <div className="h-16 shrink-0 flex items-center px-4 bg-[#0b1322] border-t border-[#1a2740]">
+          {dataMode === 'EXCEL' && datasetIndex ? (
+            <DatasetTimeline
+              days={datasetIndex.days}
+              selectedDate={selectedDate}
+              onSelectDate={handleSelectDate}
+              cursorMs={cursorMs}
+              onCursorChange={setCursorMs}
+              isPlaying={isPlaying}
+              onPlayToggle={() => setIsPlaying(!isPlaying)}
+              onJumpToPeak={() => {
+                setIsPlaying(false);
+                if (dayIncidents) setCursorMs(peakTime(dayIncidents));
+              }}
+            />
+          ) : (
+            <DemoStageControls
+              currentStage={currentStage}
+              isPlaying={isPlaying}
+              onPlayToggle={() => setIsPlaying(!isPlaying)}
+              onSelectStage={setCurrentStage}
+              onNextStage={() => setCurrentStage(prev => (prev < 6 ? ((prev + 1) as SimulationStage) : prev))}
+              onReset={() => {
+                setIsPlaying(false);
+                setCurrentStage(1);
+              }}
+            />
+          )}
+        </div>
+        </div>
+
         {/* RIGHT: Unified Operations & AI Dispatch Panel */}
         {isSidebarOpen && (
-          <div className="w-96 lg:w-[430px] shrink-0 h-full z-10 animate-fadeIn">
+          <div className="w-[400px] xl:w-[460px] shrink-0 h-full z-10 animate-fadeIn">
             <UnifiedOperationsPanel
               incidents={rankedIncidents}
               selectedIncident={

@@ -5,7 +5,8 @@ import { Crew, GridNode, TopologyLink, AssetState } from '../types/grid';
 import { LITHUANIA_MUNICIPALITIES, LITHUANIA_OUTLINE, Polygon } from '../data/lithuaniaGeo';
 import { PriorityClass } from '../engine/priorityModel';
 import { CrewPlan, formatClockMs, formatDuration } from '../engine/crewRouting';
-import { ZoomIn, ZoomOut, RotateCcw, Map as MapIcon, Tag, Crosshair } from 'lucide-react';
+import { Plus, Minus, Maximize, Crosshair } from 'lucide-react';
+import { DEFAULT_MAP_LAYERS, MapLayers } from './MapSidebar';
 
 /**
  * Lithuania map (Leaflet): country outline and municipalities drawn from bundled boundaries, so it
@@ -39,13 +40,12 @@ interface LithuaniaMapProps {
   priorityByAsset?: Map<string, PriorityClass>;
   regions?: MapRegion[];
   stormCenters?: { lat: number; lng: number; label: string }[];
-  // Shown when object positions are generated rather than real coordinates
-  schematicNote?: string;
   // Crew routes (dispatched and the one being built) and the clock they are measured against
   crewPlans?: CrewPlan[];
   nowMs?: number;
   activeCrewId?: string | null;
   onCrewClick?: (crewId: string) => void;
+  layers?: MapLayers;
   // Changing this value resets the view to the whole country (e.g. on data source switch)
   resetViewKey?: string;
 }
@@ -147,12 +147,12 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
   priorityByAsset,
   regions,
   stormCenters,
-  schematicNote,
   resetViewKey,
   crewPlans = [],
   nowMs = Date.now(),
   activeCrewId,
   onCrewClick,
+  layers: visibleLayers = DEFAULT_MAP_LAYERS,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -170,8 +170,8 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
   onSelectRef.current = onSelectAsset;
 
   const [zoom, setZoom] = useState(7);
-  const [showTiles, setShowTiles] = useState(true);
-  const [showLabels, setShowLabels] = useState(true);
+  const showTiles = visibleLayers.basemap;
+  const showLabels = visibleLayers.labels;
   const [activeRegion, setActiveRegion] = useState('ALL');
 
   // ---- One-time map setup: basemap, mask outside Lithuania, municipalities, country outline ----
@@ -189,6 +189,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
     });
     map.fitBounds(LT_BOUNDS, { padding: [10, 10] });
     map.attributionControl.setPrefix(false);
+    L.control.scale({ imperial: false, position: 'bottomleft', maxWidth: 140 }).addTo(map);
     map.attributionControl.addAttribution(
       'Ribos: <a href="https://www.geoboundaries.org" target="_blank" rel="noopener">geoBoundaries</a> (CC BY 4.0)'
     );
@@ -290,7 +291,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
     const layers = layersRef.current;
     if (!layers) return;
     const counts = new Array(LITHUANIA_MUNICIPALITIES.length).fill(0);
-    for (const id of activeIncidentAssetIds) {
+    for (const id of visibleLayers.faultZones ? activeIncidentAssetIds : []) {
       const node = nodeById.get(id);
       if (!node) continue;
       const i = LITHUANIA_MUNICIPALITIES.findIndex(m => pointInPolygons(node.lat, node.lng, m.polygons));
@@ -309,7 +310,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
         `${LITHUANIA_MUNICIPALITIES[i].name}${n > 0 ? ` · aktyvūs gedimai: ${n}` : ''}`
       );
     });
-  }, [activeIncidentAssetIds, nodeById, showTiles, zoom]);
+  }, [activeIncidentAssetIds, nodeById, showTiles, zoom, visibleLayers.faultZones]);
 
   useEffect(() => {
     setActiveRegion('ALL');
@@ -328,7 +329,9 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
     for (const node of nodes) {
       const kind = kindOf(node);
       const focused = node.id === selectedAsset?.id || node.id === highlightedIncidentAssetId;
-      if (zoom >= SHOW_FROM[kind] || node.status !== 'HEALTHY' || focused) visible.add(node.id);
+      // With the grid layer off only faults (and the focused object) are drawn
+      const healthyShown = visibleLayers.grid && (zoom >= SHOW_FROM[kind] || kind === 'HV_SUBSTATION');
+      if (healthyShown || node.status !== 'HEALTHY' || focused) visible.add(node.id);
     }
 
     for (const link of links) {
@@ -404,7 +407,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
       }).addTo(layers.overlay);
     }
 
-    for (const c of stormCenters ?? []) {
+    for (const c of visibleLayers.storm ? stormCenters ?? [] : []) {
       L.circle([c.lat, c.lng], {
         radius: 14000,
         color: '#ef4444',
@@ -417,7 +420,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
     }
 
     // Crew routes: line from the crew through its stops, numbered stop markers
-    for (const plan of crewPlans) {
+    for (const plan of visibleLayers.crews ? crewPlans : []) {
       if (!plan.stops.length) continue;
       const color = plan.isDraft ? '#22d3ee' : '#f59e0b';
       L.polyline(
@@ -442,7 +445,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
       });
     }
 
-    for (const crew of crews) {
+    for (const crew of visibleLayers.crews ? crews : []) {
       const busy = crew.status !== 'AVAILABLE';
       const plan = crewPlans.find(p => p.crewId === crew.id && !p.isDraft);
       // Estimated time until the crew's route is finished, shown next to the crew
@@ -474,7 +477,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
         .on('click', () => onCrewClickRef.current?.(crew.id))
         .addTo(layers.overlay);
     }
-  }, [nodes, links, crews, nodeById, zoom, selectedAsset, highlightedIncidentAssetId, stormCenters, showLabels, regions, priorityByAsset, crewPlans, nowMs, activeCrewId]);
+  }, [nodes, links, crews, nodeById, zoom, selectedAsset, highlightedIncidentAssetId, stormCenters, showLabels, regions, priorityByAsset, crewPlans, nowMs, activeCrewId, visibleLayers]);
 
   // ---- Fly to the requested asset ----
   useEffect(() => {
@@ -515,17 +518,18 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
     <div className="relative w-full h-full z-0 bg-[#080d19]">
       <div ref={containerRef} className="absolute inset-0" />
 
-      {/* Top controls */}
+      {/* Region picker */}
       <div
         onMouseDown={stop}
         onDoubleClick={stop}
         onWheel={stop}
-        className="absolute top-3 left-3 z-[1000] flex items-center gap-1.5 bg-[#0f172a]/90 backdrop-blur-md px-2 py-1.5 rounded-lg border border-slate-800 shadow-md"
+        className="absolute top-3 left-3 z-[1000] flex items-center gap-2 bg-[#0b1322]/90 backdrop-blur px-2 py-1.5 rounded-md border border-[#22324f] shadow-lg"
       >
+        <span className="text-[10px] uppercase tracking-[0.12em] text-slate-500 pl-1">Regionas</span>
         <select
           value={activeRegion}
           onChange={e => handleSelectRegion(e.target.value)}
-          className="bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-[11px] font-mono text-slate-200"
+          className="bg-[#0f1a2e] border border-[#22324f] rounded px-1.5 py-1 text-[12px] text-slate-200 focus:outline-none focus:border-sky-500/60"
         >
           <option value="ALL">Visa Lietuva</option>
           {regionOptions.map(r => (
@@ -534,79 +538,35 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
             </option>
           ))}
         </select>
-        <div className="h-4 w-px bg-slate-800 mx-1" />
-        <button
-          onClick={() => setShowTiles(v => !v)}
-          className={`px-2 py-1 rounded text-[11px] font-mono flex items-center gap-1 transition-colors ${
-            showTiles ? 'text-cyan-300 font-semibold' : 'text-slate-500'
-          }`}
-          title="Gatvių žemėlapio fonas (reikia interneto)"
-        >
-          <MapIcon className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={() => setShowLabels(v => !v)}
-          className={`px-2 py-1 rounded text-[11px] font-mono flex items-center gap-1 transition-colors ${
-            showLabels ? 'text-cyan-300 font-semibold' : 'text-slate-500 line-through'
-          }`}
-          title="Rodyti pavadinimus"
-        >
-          <Tag className="w-3.5 h-3.5" />
-        </button>
       </div>
 
-      {/* Zoom tools */}
+      {/* Zoom stack */}
       <div
         onMouseDown={stop}
         onDoubleClick={stop}
-        className="absolute bottom-4 right-4 z-[1000] flex items-center gap-1 bg-[#0f172a]/90 backdrop-blur-md p-1 rounded-lg border border-slate-800 shadow-md"
+        className="absolute top-14 right-3 z-[1000] flex flex-col bg-[#0b1322]/90 backdrop-blur rounded-md border border-[#22324f] shadow-lg overflow-hidden divide-y divide-[#22324f]"
       >
+        <button onClick={() => mapRef.current?.zoomIn()} className="p-2 text-slate-300 hover:text-white hover:bg-white/5" title="Priartinti">
+          <Plus className="w-4 h-4" />
+        </button>
+        <button onClick={() => mapRef.current?.zoomOut()} className="p-2 text-slate-300 hover:text-white hover:bg-white/5" title="Nutolinti">
+          <Minus className="w-4 h-4" />
+        </button>
         {highlightedIncidentAssetId && (
           <button
             onClick={() => {
               const node = nodeById.get(highlightedIncidentAssetId);
               if (node) mapRef.current?.flyTo([node.lat, node.lng], FOCUS_ZOOM[kindOf(node)], { duration: 1.1 });
             }}
-            className="p-1.5 rounded hover:bg-slate-800 text-red-400 hover:text-red-300"
+            className="p-2 text-red-400 hover:text-red-300 hover:bg-white/5"
             title="Priartinti prie pasirinkto gedimo"
           >
             <Crosshair className="w-4 h-4" />
           </button>
         )}
-        <button onClick={() => mapRef.current?.zoomIn()} className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white" title="Priartinti">
-          <ZoomIn className="w-4 h-4" />
+        <button onClick={() => handleSelectRegion('ALL')} className="p-2 text-slate-300 hover:text-white hover:bg-white/5" title="Visa Lietuva">
+          <Maximize className="w-4 h-4" />
         </button>
-        <button onClick={() => mapRef.current?.zoomOut()} className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white" title="Nutolinti">
-          <ZoomOut className="w-4 h-4" />
-        </button>
-        <button onClick={() => handleSelectRegion('ALL')} className="p-1.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white" title="Visa Lietuva">
-          <RotateCcw className="w-3.5 h-3.5" />
-        </button>
-      </div>
-
-      {/* Legend */}
-      <div className="absolute bottom-4 left-4 z-[1000] flex flex-wrap items-center gap-3 bg-[#0f172a]/85 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-800 text-[10px] font-mono text-slate-400 max-w-[70%]">
-        <span className="flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-red-500" />
-          <span className="text-slate-300">Avarija</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-amber-500" />
-          <span className="text-slate-300">Tikėtinas gedimas</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-emerald-400" />
-          <span className="text-slate-300">Atstatyta</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-sky-400" />
-          <span className="text-slate-300">Normalus</span>
-        </span>
-        {schematicNote && (
-          <span className="border-l border-slate-700 pl-2 text-slate-500 cursor-help" title={schematicNote}>
-            ⓘ
-          </span>
-        )}
       </div>
     </div>
   );

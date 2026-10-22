@@ -170,399 +170,417 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
   });
 
   return (
-    <div className="flex flex-col h-full bg-[#0d1424] border-l border-slate-800/80 text-xs font-mono select-none">
+    <div className="flex flex-col h-full bg-[#0b1322] border-l border-[#1a2740] text-xs font-mono select-none">
       {/* Tab Navigation */}
-      <div className="flex border-b border-slate-800/80 bg-[#090f1b]">
+      <div className="flex border-b border-[#1a2740] bg-[#0a111f] font-sans text-[12px]">
         <button
           onClick={() => setActiveTab('priority')}
           className={`flex-1 py-2.5 text-center transition-colors ${
             activeTab === 'priority'
-              ? 'text-amber-400 border-b-2 border-amber-400 font-bold bg-slate-900/60'
+              ? 'text-sky-300 border-b-2 border-sky-400 font-semibold'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          Avarijos & Aktai ({incidents.length})
+          Restauracija
         </button>
         <button
           onClick={() => setActiveTab('resources')}
           className={`flex-1 py-2.5 text-center transition-colors ${
             activeTab === 'resources'
-              ? 'text-cyan-400 border-b-2 border-cyan-400 font-bold bg-slate-900/60'
+              ? 'text-sky-300 border-b-2 border-sky-400 font-semibold'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          Pajėgos: Brigados & Rangovai
+          Brigados ir rangovai
         </button>
         <button
           onClick={() => setActiveTab('ai')}
           className={`flex-1 py-2.5 text-center transition-colors ${
             activeTab === 'ai'
-              ? 'text-indigo-400 border-b-2 border-indigo-400 font-bold bg-slate-900/60'
+              ? 'text-sky-300 border-b-2 border-sky-400 font-semibold'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          Dispečerio AI
+          AI asistentas
         </button>
       </div>
 
       {/* Tab 1: Prioritized Incidents with Inspection & Contractor Assignment Flow */}
       {activeTab === 'priority' && (
-        <div className="flex-1 overflow-y-auto p-3 space-y-3">
-          {/* Top Bar: Priorities header & Weights Config Toggle */}
-          <div className="flex items-center justify-between pb-1 border-b border-slate-800">
-            <PrioritySummary incidents={incidents} filter={classFilter} onFilter={setClassFilter} />
-            <button
-              onClick={() => setIsWeightsConfigOpen(!isWeightsConfigOpen)}
-              className={`px-2 py-0.5 rounded text-[10px] font-mono flex items-center gap-1 border transition-colors ${
-                isWeightsConfigOpen
-                  ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold'
-                  : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'
-              }`}
-              title="Keisti prioritetų modelio svorius"
-            >
-              <Sliders className="w-3 h-3" />
-              <span>Svoriai</span>
-            </button>
-          </div>
-
-          {/* Priority model weights (Storm_AI_Commander_prioritetu_modelis.xlsx) */}
-          {isWeightsConfigOpen && (
-            <PriorityWeightsEditor model={priorityModel} excelModel={excelPriorityModel} onChange={onUpdatePriorityModel} />
-          )}
-
-          {incidents.length === 0 ? (
-            <div className="p-8 text-center text-slate-500">
-              Avarijų nėra. Visi elektros tinklo mazgai veikia nominaliu režimu.
+        <div className="flex-1 flex flex-col min-h-0">
+          {/* Restoration queue */}
+          <div className="shrink-0 border-b border-[#1a2740]">
+            <div className="flex items-center justify-between px-3.5 pt-3 pb-2">
+              <span className="font-sans text-[14px] font-semibold text-slate-100">
+                Restauracijos eilė{' '}
+                <span className="text-slate-500 font-normal">
+                  ({incidents.filter(i => i.status !== 'Restored' && i.status !== 'Closed').length})
+                </span>
+              </span>
+              <button
+                onClick={() => setIsWeightsConfigOpen(!isWeightsConfigOpen)}
+                className={`px-2 py-1 rounded-md text-[11px] font-sans flex items-center gap-1.5 border transition-colors ${
+                  isWeightsConfigOpen
+                    ? 'bg-sky-500/15 text-sky-300 border-sky-500/40'
+                    : 'text-slate-400 border-[#22324f] hover:text-slate-200 hover:border-[#334766]'
+                }`}
+                title="Prioritetų modelio svoriai"
+              >
+                <Sliders className="w-3 h-3" />
+                Svoriai
+              </button>
             </div>
-          ) : (
-            <>
-              {/* Focused Incident Card */}
-              {currentIncident && (() => {
-                const { bestCrew } = recommendBestCrew(currentIncident, crews);
-                const hasAct = Boolean(currentIncident.inspectionAct);
-                const status = currentIncident.status;
+            <div className="px-3.5 pb-2.5">
+              <PrioritySummary incidents={incidents} filter={classFilter} onFilter={setClassFilter} />
+            </div>
+            {isWeightsConfigOpen && (
+              <div className="px-3.5 pb-3">
+                <PriorityWeightsEditor model={priorityModel} excelModel={excelPriorityModel} onChange={onUpdatePriorityModel} />
+              </div>
+            )}
 
-                return (
-                  <div className="p-3.5 rounded-xl bg-[#111a2e] border border-amber-500/30 space-y-3 shadow-lg">
-                    {/* Header line: Priority, Category, Status */}
-                    <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                      <div className="flex items-center gap-2">
-                        <PriorityBadge priority={currentIncident.priority} className="text-[11px]" />
-                        <span className="text-slate-400 font-bold">#{currentIncident.rank}</span>
-                      </div>
-                      <span className="text-amber-400 font-bold" title="Prioriteto balas (0–100)">
-                        {currentIncident.priorityScore}
+            {/* Queue table */}
+            <div className="grid grid-cols-[22px_minmax(0,1fr)_48px_minmax(0,92px)_36px] gap-2 px-3.5 py-1.5 text-[10px] uppercase tracking-wider text-slate-500 border-y border-[#1a2740] bg-[#0a111f]">
+              <span>#</span>
+              <span>Objektas</span>
+              <span className="text-right">Vart.</span>
+              <span>ETA</span>
+              <span className="text-right">Pr.</span>
+            </div>
+            <div className="max-h-[32vh] overflow-y-auto">
+              {incidents.length === 0 && (
+                <div className="px-3.5 py-6 text-center font-sans text-slate-500">Gedimų nėra – tinklas veikia normaliai.</div>
+              )}
+              {incidents
+                .filter(i => !classFilter || i.priority?.priorityClass === classFilter)
+                .map(inc => {
+                  const isSelected = currentIncident?.id === inc.id;
+                  const restored = inc.status === 'Restored' || inc.status === 'Closed';
+                  return (
+                    <div
+                      key={inc.id}
+                      onClick={() => onSelectIncident(inc)}
+                      className={`grid grid-cols-[22px_minmax(0,1fr)_48px_minmax(0,92px)_36px] gap-2 items-center px-3.5 py-1.5 cursor-pointer border-l-2 transition-colors ${
+                        isSelected ? 'bg-sky-500/10 border-sky-400' : 'border-transparent hover:bg-white/[0.03]'
+                      } ${restored ? 'opacity-50' : ''}`}
+                    >
+                      <span className="text-[11px] text-slate-500 tabular-nums">{inc.rank}</span>
+                      <span className="min-w-0 leading-tight">
+                        <span className="block font-sans text-[12px] font-medium text-slate-100 truncate" title={inc.title}>
+                          {inc.title}
+                        </span>
+                        <span className="block text-[10px] text-slate-500 truncate">
+                          {inc.region} · {inc.voltageLevel}
+                        </span>
+                      </span>
+                      <span className="text-right text-[11px] tabular-nums text-slate-200">{inc.affectedCustomers.toLocaleString('lt-LT')}</span>
+                      <span className={`text-[10px] truncate ${restored ? 'text-emerald-400' : 'text-slate-400'}`} title={inc.restorationEta}>
+                        {restored ? 'Atstatyta' : inc.restorationEta}
+                      </span>
+                      <span className="flex justify-end">
+                        <PriorityBadge priority={inc.priority} />
                       </span>
                     </div>
+                  );
+                })}
+            </div>
+          </div>
 
-                    {/* Title & Location */}
-                    <div>
-                      <h3 className="font-sans font-bold text-sm text-slate-100">
-                        {currentIncident.title}
-                      </h3>
-                      <div className="text-[11px] text-slate-400 mt-0.5 flex items-center justify-between">
-                        <span>📍 {currentIncident.location}</span>
-                        <span className="text-cyan-400">{currentIncident.voltageLevel}</span>
+          {/* Selected incident */}
+          <div className="flex-1 min-h-0 overflow-y-auto p-3">
+          {/* Focused Incident Card */}
+          {currentIncident && (() => {
+            const { bestCrew } = recommendBestCrew(currentIncident, crews);
+            const hasAct = Boolean(currentIncident.inspectionAct);
+            const status = currentIncident.status;
+
+            return (
+              <div className="p-3.5 rounded-lg bg-[#0e1829] border border-[#22324f] space-y-3">
+                    {/* Title, class and key facts */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-sans font-semibold text-[15px] leading-snug text-slate-50">{currentIncident.title}</h3>
+                        <PriorityBadge priority={currentIncident.priority} className="text-[11px] px-2 shrink-0" />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] text-slate-400">
+                        <span>{currentIncident.location}</span>
+                        <span className="text-sky-300">{currentIncident.voltageLevel}</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5 pt-1">
+                        {[
+                          ['Eilėje', `#${currentIncident.rank}`],
+                          ['Balas', String(currentIncident.priorityScore)],
+                          ['Vartotojai', currentIncident.affectedCustomers.toLocaleString('lt-LT')],
+                        ].map(([k, v]) => (
+                          <div key={k} className="px-2 py-1 rounded bg-[#0a1322] border border-[#1a2740]">
+                            <div className="text-[9.5px] uppercase tracking-wider text-slate-500">{k}</div>
+                            <div className="text-[13px] font-semibold text-slate-100 tabular-nums">{v}</div>
+                          </div>
+                        ))}
                       </div>
                     </div>
 
                     {currentIncident.priority && <PriorityDetails priority={currentIncident.priority} />}
 
-                    {/* Excel data mode: evidence and linked customer complaints */}
-                    {currentIncident.detectionSource && (
-                      <div className="p-2 rounded-lg bg-[#090f1b] border border-slate-800 space-y-1.5 text-[11px]">
-                        <div className="flex items-center justify-between text-[10px] uppercase font-bold">
-                          <span className="text-slate-400">
-                            {currentIncident.detectionSource === 'TELEMETRY' ? 'Skaitikliai' : 'Tik kreipiniai'}
-                          </span>
-                          <span className="text-slate-500 font-mono normal-case" title="Pradžia · trukmė · patikimumas">
-                            {currentIncident.firstDetectedTime.slice(-5)} · {currentIncident.durationMinutes} min · {Math.round(currentIncident.confidence * 100)}%
-                          </span>
+                {/* Excel data mode: evidence and linked customer complaints */}
+                {currentIncident.detectionSource && (
+                  <div className="p-2 rounded-lg bg-[#090f1b] border border-slate-800 space-y-1.5 text-[11px]">
+                    <div className="flex items-center justify-between text-[10px] uppercase font-bold">
+                      <span className="text-slate-400">
+                        {currentIncident.detectionSource === 'TELEMETRY' ? 'Skaitikliai' : 'Tik kreipiniai'}
+                      </span>
+                      <span className="text-slate-500 font-mono normal-case" title="Pradžia · trukmė · patikimumas">
+                        {currentIncident.firstDetectedTime.slice(-5)} · {currentIncident.durationMinutes} min · {Math.round(currentIncident.confidence * 100)}%
+                      </span>
+                    </div>
+                    <p className="font-sans text-slate-300 leading-snug">{currentIncident.telemetryEvidence}</p>
+                    {(currentIncident.customerComplaints?.length ?? 0) > 0 && (
+                      <div className="space-y-1 pt-1 border-t border-slate-800">
+                        <div className="text-[10px] uppercase font-bold text-slate-400">
+                          Kreipiniai ({currentIncident.customerComplaints!.length})
                         </div>
-                        <p className="font-sans text-slate-300 leading-snug">{currentIncident.telemetryEvidence}</p>
-                        {(currentIncident.customerComplaints?.length ?? 0) > 0 && (
-                          <div className="space-y-1 pt-1 border-t border-slate-800">
-                            <div className="text-[10px] uppercase font-bold text-slate-400">
-                              Kreipiniai ({currentIncident.customerComplaints!.length})
-                            </div>
-                            {currentIncident.customerComplaints!.slice(0, 3).map(c => (
-                              <div key={c.id} className="flex items-start justify-between gap-2 font-mono text-[10px]">
-                                <span className="text-slate-300">
-                                  {c.registeredAt.slice(11, 16)} · {c.subTopic}
-                                </span>
-                                <span className={c.status === 'Įvykdyta' ? 'text-emerald-400' : 'text-amber-300'}>{c.status}</span>
-                              </div>
-                            ))}
-                            {currentIncident.customerComplaints!.length > 3 && (
-                              <div className="text-[10px] text-slate-500 font-mono">
-                                +{currentIncident.customerComplaints!.length - 3}
-                              </div>
-                            )}
+                        {currentIncident.customerComplaints!.slice(0, 3).map(c => (
+                          <div key={c.id} className="flex items-start justify-between gap-2 font-mono text-[10px]">
+                            <span className="text-slate-300">
+                              {c.registeredAt.slice(11, 16)} · {c.subTopic}
+                            </span>
+                            <span className={c.status === 'Įvykdyta' ? 'text-emerald-400' : 'text-amber-300'}>{c.status}</span>
+                          </div>
+                        ))}
+                        {currentIncident.customerComplaints!.length > 3 && (
+                          <div className="text-[10px] text-slate-500 font-mono">
+                            +{currentIncident.customerComplaints!.length - 3}
                           </div>
                         )}
                       </div>
                     )}
-
-                    {/* Current Dispatch Status Pill */}
-                    <div className="p-2 rounded-lg bg-[#090f1b] border border-slate-800 flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400">Etapas:</span>
-                      <span className="font-bold text-amber-300">
-                        {status === 'Detected' && '1. Užregistruota'}
-                        {status === 'Inspection dispatched' && '2. Žvalgyba vietoje'}
-                        {status === 'Act submitted' && '3. Gautas aktas'}
-                        {status === 'Assigned to Contractor' && '4. Vykdo rangovas'}
-                        {status === 'Assigned to Brigade' && '4. Vykdo brigada'}
-                        {status === 'Repair in progress' && '5. Remontas'}
-                        {status === 'Restored' && '6. Atstatyta'}
-                      </span>
-                    </div>
-
-                    {/* Affected Facilities List */}
-                    {currentIncident.affectedFacilitiesDetail && currentIncident.affectedFacilitiesDetail.length > 0 && (
-                      <div className="space-y-1">
-                        <div className="text-[10px] uppercase font-bold text-slate-400">
-                          Paveikti objektai:
-                        </div>
-                        {currentIncident.affectedFacilitiesDetail.map((fac, idx) => (
-                          <div key={idx} className="p-2 rounded-lg bg-[#0c1322] border border-slate-800 text-[11px] font-sans">
-                            <div className="flex items-center justify-between font-bold text-slate-200">
-                              <span>{fac.name}</span>
-                              <span className="text-[9px] text-rose-300 font-mono">{fac.category}</span>
-                            </div>
-                            <div className="text-[10px] text-slate-400 mt-0.5 flex items-center justify-between">
-                              <span>{fac.type}</span>
-                              <span className="text-rose-400 font-semibold">{fac.backupTimeLeft}</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* DISPATCHER WORKFLOW CONTROLS */}
-                    <div className="p-3 rounded-xl bg-[#090f1b] border border-slate-700/80 space-y-2.5">
-                      <div className="text-[10px] uppercase font-bold text-cyan-300 flex items-center gap-1.5">
-                        <Zap className="w-3.5 h-3.5 text-cyan-400" />
-                        Dispečerio eiga
-                      </div>
-
-                      {/* STEP 1: Not yet inspected */}
-                      {status === 'Detected' && (
-                        <div className="space-y-2">
-                          <button
-                            onClick={() => {
-                              if (bestCrew) onDispatchInspection(currentIncident.id, bestCrew.id);
-                            }}
-                            className="w-full py-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition-colors"
-                          >
-                            <Search className="w-4 h-4" />
-                            Siųsti {bestCrew?.callSign || 'brigadą'} apžiūrai
-                          </button>
-                        </div>
-                      )}
-
-                      {/* STEP 2: Inspecting in progress */}
-                      {status === 'Inspection dispatched' && (
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-2 text-amber-300 text-[11px]">
-                            <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
-                            <span>Brigada vietoje, rengiamas aktas…</span>
-                          </div>
-                          <button
-                            onClick={() => onSubmitInspectionAct(currentIncident.id)}
-                            className="w-full py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow-md"
-                          >
-                            <FileText className="w-4 h-4" />
-                            Gauti aktą
-                          </button>
-                        </div>
-                      )}
-
-                      {/* STEP 3: Act submitted -> DISPATCHER DECISION */}
-                      {status === 'Act submitted' && currentIncident.inspectionAct && (
-                        <div className="space-y-2.5">
-                          {/* Act Summary Box */}
-                          <div className="p-2.5 rounded-lg bg-[#111c33] border border-cyan-500/40 text-[11px] font-sans space-y-1.5">
-                            <div className="flex items-center justify-between font-mono text-[10px]">
-                              <span className="text-cyan-300 font-bold">AKTO IŠVADA:</span>
-                              <span className="text-slate-400">{currentIncident.inspectionAct.actNumber}</span>
-                            </div>
-                            <div className="text-slate-100 font-medium">
-                              {currentIncident.inspectionAct.siteCondition}
-                            </div>
-                            <div className="text-[10px] text-amber-300 font-mono">
-                              Rekomendacija: <strong>{currentIncident.inspectionAct.recommendedAssignee === 'CONTRACTOR' ? 'RANGOVAS (Reikalingas autokranas)' : 'VIDINĖ BRIGADA'}</strong>
-                            </div>
-                          </div>
-
-                          {/* Full Act Review Button */}
-                          <button
-                            onClick={() => setIsActModalOpen(true)}
-                            className="w-full py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold flex items-center justify-center gap-1.5"
-                          >
-                            <FileText className="w-3.5 h-3.5 text-amber-400" />
-                            Atverti aktą
-                          </button>
-
-                          {/* Decision Options */}
-                          <div className="grid grid-cols-1 gap-2 pt-1">
-                            {/* Option A: Contractor */}
-                            <div className="p-2 rounded-lg bg-[#0b1220] border border-amber-500/30 space-y-1.5">
-                              <div className="flex items-center justify-between text-amber-400 font-bold text-[10px]">
-                                <span className="flex items-center gap-1"><Building className="w-3.5 h-3.5" /> Rangovas</span>
-                              </div>
-                              <select
-                                value={selectedContractorForDecision}
-                                onChange={e => setSelectedContractorForDecision(e.target.value)}
-                                className="w-full bg-[#111a2e] border border-slate-700 text-slate-200 text-xs rounded p-1.5 focus:outline-none"
-                              >
-                                {contractors.map(c => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.name} (SLA: {c.slaResponseMinutes}m · {c.availableTeamsCount} brig.)
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                onClick={() => onAssignToContractor(currentIncident.id, selectedContractorForDecision)}
-                                className="w-full py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors"
-                              >
-                                <Building className="w-3.5 h-3.5" />
-                                Priskirti rangovui
-                              </button>
-                            </div>
-
-                            {/* Option B: Internal Brigade */}
-                            <div className="p-2 rounded-lg bg-[#0b1220] border border-cyan-500/30 space-y-1.5">
-                              <div className="flex items-center justify-between text-cyan-400 font-bold text-[10px]">
-                                <span className="flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> Vidinė brigada</span>
-                              </div>
-                              <select
-                                value={selectedBrigadeForDecision}
-                                onChange={e => setSelectedBrigadeForDecision(e.target.value)}
-                                className="w-full bg-[#111a2e] border border-slate-700 text-slate-200 text-xs rounded p-1.5 focus:outline-none"
-                              >
-                                {crews.map(c => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.name} ({c.status === 'AVAILABLE' ? 'Laisva' : 'Užimta'})
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                onClick={() => onAssignToBrigade(currentIncident.id, selectedBrigadeForDecision)}
-                                className="w-full py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors"
-                              >
-                                <Truck className="w-3.5 h-3.5" />
-                                Priskirti brigadai
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* STEP 4: Assigned & In Progress */}
-                      {(status === 'Assigned to Contractor' || status === 'Assigned to Brigade' || status === 'Repair in progress') && (
-                        <div className="space-y-2">
-                          <div className="p-2 rounded bg-[#0b1220] border border-slate-800 text-[11px] text-slate-300">
-                            Vykdytojas: <strong className="text-amber-300">
-                              {currentIncident.assignedContractorName || crews.find(c => c.id === currentIncident.assignedCrewId)?.callSign || currentIncident.assignedCrewId}
-                            </strong>
-                          </div>
-
-                          {status !== 'Repair in progress' ? (
-                            <button
-                              onClick={() => onStartRepair(currentIncident.id)}
-                              className="w-full py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs flex items-center justify-center gap-1.5"
-                            >
-                              <Wrench className="w-3.5 h-3.5" />
-                              Pradėti darbus
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => onCompleteRestoration(currentIncident.id)}
-                              className="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow-md"
-                            >
-                              <CheckCircle2 className="w-4 h-4" />
-                              Patvirtinti atstatymą
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {/* STEP 5: Restored */}
-                      {status === 'Restored' && (
-                        <div className="space-y-2">
-                          <div className="p-2 rounded bg-emerald-950/40 border border-emerald-800/80 text-emerald-300 text-center font-bold text-xs flex items-center justify-center gap-1.5">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                            Galia atstatyta
-                          </div>
-                          {currentIncident.inspectionAct && (
-                            <button
-                              onClick={() => setIsActModalOpen(true)}
-                              className="w-full py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-800 text-slate-300 border border-slate-700 text-[11px] flex items-center justify-center gap-1.5"
-                            >
-                              <FileText className="w-3.5 h-3.5 text-slate-400" />
-                              Aktas {currentIncident.inspectionAct.actNumber}
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* AI Briefing Button / Text */}
-                    {aiBriefing ? (
-                      <div className="p-2.5 rounded-lg bg-[#0b1220] border border-slate-800 font-sans text-[11px] leading-relaxed text-slate-200 whitespace-pre-line">
-                        {aiBriefing}
-                      </div>
-                    ) : (
-                      <button
-                        onClick={() => handleFetchAiBriefing(currentIncident)}
-                        disabled={isGeneratingAiBrief}
-                        className="text-amber-400 hover:text-amber-300 flex items-center gap-1 text-[11px] transition-colors"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        {isGeneratingAiBrief ? 'Generuojama…' : 'AI ataskaita'}
-                      </button>
-                    )}
                   </div>
-                );
-              })()}
+                )}
 
-              {/* Other Incidents List */}
-              <div className="space-y-1.5 pt-2">
-                <span className="text-slate-500 uppercase tracking-wider text-[10px]">
-                  Gedimai ({classFilter ? `${classFilter}: ` : ''}{incidents.filter(i => !classFilter || i.priority?.priorityClass === classFilter).length})
-                </span>
-                {incidents.filter(i => !classFilter || i.priority?.priorityClass === classFilter).map(inc => {
-                  const isSelected = currentIncident?.id === inc.id;
-                  return (
-                    <div
-                      key={inc.id}
-                      onClick={() => onSelectIncident(inc)}
-                      className={`p-2.5 rounded-lg border cursor-pointer transition-colors ${
-                        isSelected
-                          ? 'bg-slate-800/80 border-amber-400/60'
-                          : 'bg-[#101828] border-slate-800/80 hover:bg-slate-800/50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="flex items-center gap-1.5 min-w-0">
-                          <PriorityBadge priority={inc.priority} />
-                          <span className="font-bold text-slate-200 truncate" title={`${inc.title} · ${inc.location}`}>
-                            {inc.title}
-                          </span>
-                        </span>
-                        <span className={`shrink-0 ${inc.status === 'Restored' ? 'text-emerald-400' : 'text-amber-400'}`}>
-                          {inc.status === 'Restored' ? 'Atstatyta' : `${inc.affectedCustomers} vart.`}
-                        </span>
+                {/* Current Dispatch Status Pill */}
+                <div className="p-2 rounded-lg bg-[#090f1b] border border-slate-800 flex items-center justify-between text-[11px]">
+                  <span className="text-slate-400">Etapas:</span>
+                  <span className="font-bold text-amber-300">
+                    {status === 'Detected' && '1. Užregistruota'}
+                    {status === 'Inspection dispatched' && '2. Žvalgyba vietoje'}
+                    {status === 'Act submitted' && '3. Gautas aktas'}
+                    {status === 'Assigned to Contractor' && '4. Vykdo rangovas'}
+                    {status === 'Assigned to Brigade' && '4. Vykdo brigada'}
+                    {status === 'Repair in progress' && '5. Remontas'}
+                    {status === 'Restored' && '6. Atstatyta'}
+                  </span>
+                </div>
+
+                {/* Affected Facilities List */}
+                {currentIncident.affectedFacilitiesDetail && currentIncident.affectedFacilitiesDetail.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-slate-400">
+                      Paveikti objektai:
+                    </div>
+                    {currentIncident.affectedFacilitiesDetail.map((fac, idx) => (
+                      <div key={idx} className="p-2 rounded-lg bg-[#0c1322] border border-slate-800 text-[11px] font-sans">
+                        <div className="flex items-center justify-between font-bold text-slate-200">
+                          <span>{fac.name}</span>
+                          <span className="text-[9px] text-rose-300 font-mono">{fac.category}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 mt-0.5 flex items-center justify-between">
+                          <span>{fac.type}</span>
+                          <span className="text-rose-400 font-semibold">{fac.backupTimeLeft}</span>
+                        </div>
                       </div>
-                      <div className="text-[10px] text-slate-500 font-mono mt-0.5 truncate">
-                        {inc.region} · {inc.restorationEta}
+                    ))}
+                  </div>
+                )}
+
+                {/* DISPATCHER WORKFLOW CONTROLS */}
+                <div className="p-3 rounded-xl bg-[#090f1b] border border-slate-700/80 space-y-2.5">
+                  <div className="text-[10px] uppercase font-bold text-cyan-300 flex items-center gap-1.5">
+                    <Zap className="w-3.5 h-3.5 text-cyan-400" />
+                    Dispečerio eiga
+                  </div>
+
+                  {/* STEP 1: Not yet inspected */}
+                  {status === 'Detected' && (
+                    <div className="space-y-2">
+                      <button
+                        onClick={() => {
+                          if (bestCrew) onDispatchInspection(currentIncident.id, bestCrew.id);
+                        }}
+                        className="w-full py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <Search className="w-4 h-4" />
+                        Siųsti {bestCrew?.callSign || 'brigadą'} apžiūrai
+                      </button>
+                    </div>
+                  )}
+
+                  {/* STEP 2: Inspecting in progress */}
+                  {status === 'Inspection dispatched' && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-amber-300 text-[11px]">
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                        <span>Brigada vietoje, rengiamas aktas…</span>
+                      </div>
+                      <button
+                        onClick={() => onSubmitInspectionAct(currentIncident.id)}
+                        className="w-full py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow-md"
+                      >
+                        <FileText className="w-4 h-4" />
+                        Gauti aktą
+                      </button>
+                    </div>
+                  )}
+
+                  {/* STEP 3: Act submitted -> DISPATCHER DECISION */}
+                  {status === 'Act submitted' && currentIncident.inspectionAct && (
+                    <div className="space-y-2.5">
+                      {/* Act Summary Box */}
+                      <div className="p-2.5 rounded-lg bg-[#111c33] border border-cyan-500/40 text-[11px] font-sans space-y-1.5">
+                        <div className="flex items-center justify-between font-mono text-[10px]">
+                          <span className="text-cyan-300 font-bold">AKTO IŠVADA:</span>
+                          <span className="text-slate-400">{currentIncident.inspectionAct.actNumber}</span>
+                        </div>
+                        <div className="text-slate-100 font-medium">
+                          {currentIncident.inspectionAct.siteCondition}
+                        </div>
+                        <div className="text-[10px] text-amber-300 font-mono">
+                          Rekomendacija: <strong>{currentIncident.inspectionAct.recommendedAssignee === 'CONTRACTOR' ? 'RANGOVAS (Reikalingas autokranas)' : 'VIDINĖ BRIGADA'}</strong>
+                        </div>
+                      </div>
+
+                      {/* Full Act Review Button */}
+                      <button
+                        onClick={() => setIsActModalOpen(true)}
+                        className="w-full py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold flex items-center justify-center gap-1.5"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-amber-400" />
+                        Atverti aktą
+                      </button>
+
+                      {/* Decision Options */}
+                      <div className="grid grid-cols-1 gap-2 pt-1">
+                        {/* Option A: Contractor */}
+                        <div className="p-2 rounded-lg bg-[#0b1220] border border-amber-500/30 space-y-1.5">
+                          <div className="flex items-center justify-between text-amber-400 font-bold text-[10px]">
+                            <span className="flex items-center gap-1"><Building className="w-3.5 h-3.5" /> Rangovas</span>
+                          </div>
+                          <select
+                            value={selectedContractorForDecision}
+                            onChange={e => setSelectedContractorForDecision(e.target.value)}
+                            className="w-full bg-[#111a2e] border border-slate-700 text-slate-200 text-xs rounded p-1.5 focus:outline-none"
+                          >
+                            {contractors.map(c => (
+                              <option key={c.id} value={c.id}>
+                                {c.name} (SLA: {c.slaResponseMinutes}m · {c.availableTeamsCount} brig.)
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            onClick={() => onAssignToContractor(currentIncident.id, selectedContractorForDecision)}
+                            className="w-full py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors"
+                          >
+                            <Building className="w-3.5 h-3.5" />
+                            Priskirti rangovui
+                          </button>
+                        </div>
+
+                        {/* Option B: Internal Brigade */}
+                        <div className="p-2 rounded-lg bg-[#0b1220] border border-cyan-500/30 space-y-1.5">
+                          <div className="flex items-center justify-between text-cyan-400 font-bold text-[10px]">
+                            <span className="flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> Vidinė brigada</span>
+                          </div>
+                          <select
+                            value={selectedBrigadeForDecision}
+                            onChange={e => setSelectedBrigadeForDecision(e.target.value)}
+                            className="w-full bg-[#111a2e] border border-slate-700 text-slate-200 text-xs rounded p-1.5 focus:outline-none"
+                          >
+                            {crews.map(c => (
+                              <option key={c.id} value={c.id}>
+                                {c.name} ({c.status === 'AVAILABLE' ? 'Laisva' : 'Užimta'})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            onClick={() => onAssignToBrigade(currentIncident.id, selectedBrigadeForDecision)}
+                            className="w-full py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-colors"
+                          >
+                            <Truck className="w-3.5 h-3.5" />
+                            Priskirti brigadai
+                          </button>
+                        </div>
                       </div>
                     </div>
-                  );
-                })}
+                  )}
+
+                  {/* STEP 4: Assigned & In Progress */}
+                  {(status === 'Assigned to Contractor' || status === 'Assigned to Brigade' || status === 'Repair in progress') && (
+                    <div className="space-y-2">
+                      <div className="p-2 rounded bg-[#0b1220] border border-slate-800 text-[11px] text-slate-300">
+                        Vykdytojas: <strong className="text-amber-300">
+                          {currentIncident.assignedContractorName || crews.find(c => c.id === currentIncident.assignedCrewId)?.callSign || currentIncident.assignedCrewId}
+                        </strong>
+                      </div>
+
+                      {status !== 'Repair in progress' ? (
+                        <button
+                          onClick={() => onStartRepair(currentIncident.id)}
+                          className="w-full py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs flex items-center justify-center gap-1.5"
+                        >
+                          <Wrench className="w-3.5 h-3.5" />
+                          Pradėti darbus
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => onCompleteRestoration(currentIncident.id)}
+                          className="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow-md"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          Patvirtinti atstatymą
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* STEP 5: Restored */}
+                  {status === 'Restored' && (
+                    <div className="space-y-2">
+                      <div className="p-2 rounded bg-emerald-950/40 border border-emerald-800/80 text-emerald-300 text-center font-bold text-xs flex items-center justify-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        Galia atstatyta
+                      </div>
+                      {currentIncident.inspectionAct && (
+                        <button
+                          onClick={() => setIsActModalOpen(true)}
+                          className="w-full py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-800 text-slate-300 border border-slate-700 text-[11px] flex items-center justify-center gap-1.5"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-slate-400" />
+                          Aktas {currentIncident.inspectionAct.actNumber}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* AI Briefing Button / Text */}
+                {aiBriefing ? (
+                  <div className="p-2.5 rounded-lg bg-[#0b1220] border border-slate-800 font-sans text-[11px] leading-relaxed text-slate-200 whitespace-pre-line">
+                    {aiBriefing}
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => handleFetchAiBriefing(currentIncident)}
+                    disabled={isGeneratingAiBrief}
+                    className="text-amber-400 hover:text-amber-300 flex items-center gap-1 text-[11px] transition-colors"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {isGeneratingAiBrief ? 'Generuojama…' : 'AI ataskaita'}
+                  </button>
+                )}
               </div>
-            </>
-          )}
+            );
+          })()}
+
+          </div>
         </div>
       )}
 
