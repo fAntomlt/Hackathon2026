@@ -57,6 +57,7 @@ import { MapComplaintPoint } from './components/LithuaniaMap';
 import { FieldReport, FieldStatus, applyClosure, isIncidentClosed } from './engine/faultClosure';
 import { CrewPlan, formatClockMs, formatDuration, nearestCrews, optimizeOrder, planRoute, soonestCrews } from './engine/crewRouting';
 import { UnifiedOperationsPanel } from './components/UnifiedOperationsPanel';
+import { WorkReport, buildWorkReport } from './engine/workReports';
 import { AssetInspector, FaultInfo } from './components/AssetInspector';
 import { DataImportModal } from './components/DataImportModal';
 import { TelemetryLogModal } from './components/TelemetryLogModal';
@@ -1031,6 +1032,24 @@ export default function App() {
     return undefined;
   };
 
+  // Crew work reports for finished jobs, newest first (automatic dispatch: finished jobs; manual:
+  // route stops the crew confirmed)
+  const workReports = useMemo<WorkReport[]>(() => {
+    const crewById = new Map(crewsView.map(c => [c.id, c]));
+    const jobs: { incidentId: string; crewId: string; departMs: number; arriveMs: number; finishMs: number; inspectionOnly: boolean }[] = autoActive
+      ? simAssignments.filter(a => a.finishMs <= cursorMs).map(a => ({ incidentId: a.taskId, crewId: a.crewId, departMs: a.decidedAt, arriveMs: a.arriveMs, finishMs: a.finishMs, inspectionOnly: a.inspectionOnly }))
+      : crewPlans
+          .filter(p => !p.isDraft)
+          .flatMap(p => p.stops.filter(st => st.confirmed && !st.restored).map(st => ({ incidentId: st.incidentId, crewId: p.crewId, departMs: p.startMs, arriveMs: st.arriveMs, finishMs: Math.min(st.finishMs, nowMs), inspectionOnly: st.inspectionOnly })));
+    return jobs
+      .flatMap(j => {
+        const inc = scoredById.get(j.incidentId);
+        const crew = crewById.get(j.crewId) ?? baseCrews.find(c => c.id === j.crewId);
+        return inc && crew ? [buildWorkReport(inc, crew, j)] : [];
+      })
+      .sort((a, b) => b.finishMs - a.finishMs);
+  }, [autoActive, simAssignments, crewPlans, cursorMs, nowMs, scoredById, crewsView, baseCrews]);
+
   // The fault at an object and the crew on it (automatic dispatch: its job; manual: its route stop)
   const faultInfoFor = (inc: Incident): FaultInfo => {
     let crew: FaultInfo['crew'];
@@ -1286,6 +1305,8 @@ export default function App() {
               crews={crewsView}
               contractors={contractors}
               dispatchMode={dataMode === 'EXCEL' ? { auto: autoDispatch, onChange: handleAutoDispatchChange } : undefined}
+              workReports={workReports}
+              reportsRefMs={nowMs}
               onDispatchInspection={autoActive ? (incidentId, crewId) => planCrewToIncident(crewId, incidentId) : handleDispatchInspection}
               onSubmitInspectionAct={handleSubmitInspectionAct}
               onAssignToContractor={handleAssignToContractor}

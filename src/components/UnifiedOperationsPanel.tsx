@@ -28,6 +28,7 @@ import {
   RefreshCw,
   Sliders,
   RotateCcw,
+  ClipboardCheck,
 } from 'lucide-react';
 import { recommendBestCrew } from '../engine/priorityEngine';
 import { PriorityClass, PriorityModelConfig } from '../engine/priorityModel';
@@ -36,6 +37,8 @@ import { InspectionActModal } from './InspectionActModal';
 import { FaultPointsView } from './FaultPointsView';
 import { FieldStatus } from '../engine/faultClosure';
 import { CrewDistance, formatDuration } from '../engine/crewRouting';
+import { WorkReport, reportsToCsv } from '../engine/workReports';
+import { WorkReportModal, reportClock } from './WorkReportModal';
 
 interface UnifiedOperationsPanelProps {
   incidents: Incident[];
@@ -59,6 +62,9 @@ interface UnifiedOperationsPanelProps {
   recommendCrew?: (incident: Incident) => CrewDistance | undefined;
   // Switches to the crews tab and scrolls to this crew (crew clicked on the map)
   focusCrewRequest?: { crewId: string; nonce: number } | null;
+  // Finished jobs' crew reports (newest first) and the replay time they are read at
+  workReports?: WorkReport[];
+  reportsRefMs?: number;
   // Data mode: automatic (crews take jobs P1 → P2 → P3 on their own) or manual task assignment
   dispatchMode?: { auto: boolean; onChange: (auto: boolean) => void };
   kpis: OperationalKPIs;
@@ -89,10 +95,18 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
   recommendCrew,
   focusCrewRequest,
   dispatchMode,
+  workReports = [],
+  reportsRefMs = Date.now(),
   kpis,
 }) => {
   const auto = Boolean(dispatchMode?.auto);
-  const [activeTab, setActiveTab] = useState<'priority' | 'resources' | 'ai'>('priority');
+  const [activeTab, setActiveTab] = useState<'priority' | 'resources' | 'reports' | 'ai'>('priority');
+  // Work reports: crew filter and the report open in the modal
+  const [reportCrew, setReportCrew] = useState<string>('ALL');
+  const [openReport, setOpenReport] = useState<WorkReport | null>(null);
+  const reportsByIncident = new Map(workReports.map(r => [r.incidentId, r]));
+  const reportsPerCrew = new Map<string, number>();
+  workReports.forEach(r => reportsPerCrew.set(r.crewId, (reportsPerCrew.get(r.crewId) ?? 0) + 1));
   const [classFilter, setClassFilter] = useState<PriorityClass | null>(null);
 
   useEffect(() => {
@@ -234,6 +248,16 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
           Brigados ir rangovai
         </button>
         <button
+          onClick={() => setActiveTab('reports')}
+          className={`flex-1 py-2.5 text-center transition-colors ${
+            activeTab === 'reports'
+              ? 'text-sky-300 border-b-2 border-sky-400 font-semibold'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Ataskaitos
+        </button>
+        <button
           onClick={() => setActiveTab('ai')}
           className={`flex-1 py-2.5 text-center transition-colors ${
             activeTab === 'ai'
@@ -244,6 +268,7 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
           AI asistentas
         </button>
       </div>
+      <WorkReportModal report={openReport} refMs={reportsRefMs} onClose={() => setOpenReport(null)} />
 
       {/* Tab 1: Prioritized Incidents with Inspection & Contractor Assignment Flow */}
       {activeTab === 'priority' && (
@@ -627,6 +652,15 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
                   )}
                 </div>
 
+                {reportsByIncident.has(currentIncident.id) && (
+                  <button
+                    onClick={() => setOpenReport(reportsByIncident.get(currentIncident.id)!)}
+                    className="w-full py-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20 text-xs font-sans font-semibold flex items-center justify-center gap-1.5"
+                  >
+                    <ClipboardCheck className="w-4 h-4" /> Brigados darbų ataskaita ({reportsByIncident.get(currentIncident.id)!.crewCallSign})
+                  </button>
+                )}
+
                 {/* AI Briefing Button / Text */}
                 {aiBriefing ? (
                   <div className="p-2.5 rounded-lg bg-[#0b1220] border border-slate-800 font-sans text-[11px] leading-relaxed text-slate-200 whitespace-pre-line">
@@ -774,6 +808,17 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
 
                     {/* Route: dispatched stops with ETAs, or building a new one */}
                     {renderCrewRoute?.(crew.id)}
+                    {(reportsPerCrew.get(crew.id) ?? 0) > 0 && (
+                      <button
+                        onClick={() => {
+                          setReportCrew(crew.id);
+                          setActiveTab('reports');
+                        }}
+                        className="w-full py-1.5 rounded-md border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10 text-[11px] font-sans flex items-center justify-center gap-1.5"
+                      >
+                        <ClipboardCheck className="w-3.5 h-3.5" /> Atlikti darbai ({reportsPerCrew.get(crew.id)})
+                      </button>
+                    )}
 
                     {/* Direct Dispatch Button for this crew */}
                     {isAvailable && currentIncident && currentIncident.status !== 'Restored' && (
@@ -910,6 +955,94 @@ export const UnifiedOperationsPanel: React.FC<UnifiedOperationsPanelProps> = ({
       )}
 
       {/* Tab 3: Ask Audra 404 (Copilot) */}
+      {activeTab === 'reports' && (() => {
+        const list = workReports.filter(r => reportCrew === 'ALL' || r.crewId === reportCrew);
+        const restored = list.reduce((s, r) => s + r.customersRestored, 0);
+        const hours = list.reduce((s, r) => s + r.travelMinutes + r.workMinutes, 0) / 60;
+        const crewIds = [...new Set(workReports.map(r => r.crewId))];
+        const downloadCsv = () => {
+          const blob = new Blob([reportsToCsv(list, ms => reportClock(reportsRefMs, ms))], { type: 'text/csv;charset=utf-8' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `audra404-ataskaitos${reportCrew === 'ALL' ? '' : `-${reportCrew}`}.csv`;
+          a.click();
+          URL.revokeObjectURL(a.href);
+        };
+        return (
+          <div className="flex-1 flex flex-col min-h-0 font-sans">
+            <div className="shrink-0 p-3.5 space-y-2.5 border-b border-[#1a2740]">
+              <div className="flex items-center justify-between">
+                <span className="text-[14px] font-semibold text-slate-100">
+                  Atlikti darbai <span className="text-slate-500 font-normal">({list.length})</span>
+                </span>
+                <button
+                  onClick={downloadCsv}
+                  disabled={!list.length}
+                  className="px-2 py-1 rounded-md text-[11px] border border-[#22324f] text-slate-300 hover:text-white hover:border-[#334766] disabled:opacity-40"
+                  title="Atsisiųsti ataskaitas CSV (atsidaro Excel)"
+                >
+                  CSV
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  ['Darbų', list.length.toLocaleString('lt-LT')],
+                  ['Atstatyta vart.', restored.toLocaleString('lt-LT')],
+                  ['Brigadų val.', Math.round(hours).toLocaleString('lt-LT')],
+                ].map(([k, v]) => (
+                  <div key={k} className="p-2 rounded-md bg-[#0e1829] border border-[#22324f]">
+                    <div className="text-[10px] uppercase text-slate-500">{k}</div>
+                    <div className="text-[15px] font-semibold text-slate-100 tabular-nums">{v}</div>
+                  </div>
+                ))}
+              </div>
+              <select
+                value={reportCrew}
+                onChange={e => setReportCrew(e.target.value)}
+                className="w-full bg-[#0f1a2e] border border-[#22324f] rounded px-1.5 py-1 text-[11.5px] text-slate-200 focus:outline-none focus:border-sky-500/60"
+              >
+                <option value="ALL">Visos brigados</option>
+                {crewIds.map(id => {
+                  const r = workReports.find(x => x.crewId === id)!;
+                  return (
+                    <option key={id} value={id}>
+                      {r.crewCallSign} · {reportsPerCrew.get(id)} darb.
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              {list.length === 0 && (
+                <div className="px-3.5 py-6 text-center text-[12px] text-slate-500">
+                  Dar nėra baigtų darbų – ataskaitos atsiranda, kai brigada baigia darbą objekte.
+                </div>
+              )}
+              {list.slice(0, 200).map(r => (
+                <button
+                  key={r.id}
+                  onClick={() => setOpenReport(r)}
+                  className="w-full text-left px-3.5 py-2 border-b border-[#1a2740] hover:bg-white/[0.03]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-medium text-slate-100 truncate">{r.incidentTitle}</span>
+                    <span className="text-[10.5px] font-mono text-slate-400 shrink-0">{reportClock(reportsRefMs, r.finishMs)}</span>
+                  </div>
+                  <div className="text-[10.5px] text-slate-400 truncate">
+                    <span className="text-cyan-300 font-mono">{r.crewCallSign}</span> · {r.inspectionOnly ? 'apžiūra' : r.cause}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {r.customersRestored.toLocaleString('lt-LT')} vart. · užimta {formatDuration(r.travelMinutes + r.workMinutes)}
+                    {r.materials.length ? ` · ${r.materials.length} medž.` : ''}
+                  </div>
+                </button>
+              ))}
+              {list.length > 200 && <div className="px-3.5 py-2 text-center text-[10.5px] text-slate-500">Rodoma 200 naujausių iš {list.length} – visos CSV faile</div>}
+            </div>
+          </div>
+        );
+      })()}
+
       {activeTab === 'ai' && (
         <div className="flex-1 flex flex-col overflow-hidden">
           <div className="p-2.5 border-b border-slate-800/80 bg-[#090f1b] flex flex-wrap gap-1">
