@@ -257,6 +257,38 @@ function buildBackbone(regions: DatasetRegion[], extraLinks = 4): [string, strin
   return edges;
 }
 
+/**
+ * The data has no line topology, so the order of TPs along a feeder is chosen to match the busiest
+ * day: TPs that kept supply sit next to the substation, then those that lost it, in the order their
+ * supply came back (never restored last). A fault cuts everything beyond it and restoration moves
+ * out from the substation, so the map shows outages and restoration running along the line in order.
+ */
+function orderFeedersByOutage(
+  dataset: Dataset,
+  eventTypes: (TelemetryEventType | null)[],
+  eventTimes: number[],
+  transformersByFeeder: Map<string, DatasetTransformer[]>
+): void {
+  const perDay = new Map<string, number>();
+  dataset.events.forEach(([ts, , , n]) => isOutageType(eventTypes[n]) && perDay.set(ts.slice(0, 10), (perDay.get(ts.slice(0, 10)) ?? 0) + 1));
+  const day = [...perDay.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!day) return;
+  const firstOutage = new Map<string, number>();
+  const restore = new Map<string, number>();
+  dataset.events.forEach(([ts, , trId, n], i) => {
+    if (!ts.startsWith(day)) return;
+    const t = eventTimes[i];
+    if (isOutageType(eventTypes[n])) {
+      if (!firstOutage.has(trId)) firstOutage.set(trId, t);
+    } else if (isRestoreType(eventTypes[n]) && firstOutage.has(trId) && !restore.has(trId)) {
+      restore.set(trId, t);
+    }
+  });
+  const key = (id: string) => (firstOutage.has(id) ? restore.get(id) ?? Infinity : -Infinity);
+  // Stable sort: TPs with the same key keep the data's order
+  for (const list of transformersByFeeder.values()) list.sort((a, b) => key(a.id) - key(b.id) || 0);
+}
+
 export function buildDatasetIndex(dataset: Dataset): DatasetIndex {
   const regions = new Map(dataset.regions.map(r => [r.id, r]));
   const substations = new Map(dataset.substations.map(s => [s.id, s]));
@@ -281,6 +313,10 @@ export function buildDatasetIndex(dataset: Dataset): DatasetIndex {
     totalMeters += t.meters;
   }
 
+  const eventTypes = dataset.eventNames.map(eventTypeForName);
+  const eventTimes = dataset.events.map(e => parseLocal(e[0]));
+  orderFeedersByOutage(dataset, eventTypes, eventTimes, transformersByFeeder);
+
   // Schematic positions (the source data has no coordinates): substations ringed around the region
   // centre; each 10 kV feeder leaves its substation as a radial line pointing away from the region
   // centre, with its transformers placed along it in order.
@@ -302,8 +338,6 @@ export function buildDatasetIndex(dataset: Dataset): DatasetIndex {
     }
   }
 
-  const eventTypes = dataset.eventNames.map(eventTypeForName);
-  const eventTimes = dataset.events.map(e => parseLocal(e[0]));
   const complaintTimes = dataset.complaints.map(c => parseLocal(c.registeredAt));
   const eventsByTransformer = new Map<string, number[]>();
   const eventsByMeter = new Map<string, number[]>();
@@ -972,10 +1006,15 @@ const STATUS_RANK: Record<AssetState, number> = {
  * and every transformer, with states from the incidents (the map decides what to draw per zoom).
  */
 export function buildGrid(index: DatasetIndex, incidents: Incident[]): { nodes: GridNode[]; links: TopologyLink[] } {
-  const state = new Map<string, AssetState>();
-  const raise = (id: string, s: AssetState) => {
-    if (STATUS_RANK[s] > STATUS_RANK[state.get(id) ?? 'HEALTHY']) state.set(id, s);
+  // Line state (substation / feeder faults: what the 10 kV line carries) and local TP faults (a TP's
+  // own fault – fuses, its transformer – which doesn't cut the line past it)
+  const line = new Map<string, AssetState>();
+  const local = new Map<string, AssetState>();
+  const raise = (m: Map<string, AssetState>, id: string, s: AssetState) => {
+    if (STATUS_RANK[s] > STATUS_RANK[m.get(id) ?? 'HEALTHY']) m.set(id, s);
   };
+  const pointState = (p: FaultPoint): AssetState =>
+    p.state === 'CLOSED' ? 'RESTORED' : p.state === 'OPEN' ? (p.telemetry === 'OUTAGE' ? 'CONFIRMED_OUTAGE' : 'PROBABLE_OUTAGE') : 'AWAITING_CONFIRMATION';
 
   for (const inc of incidents) {
     const s: AssetState =
@@ -986,32 +1025,40 @@ export function buildGrid(index: DatasetIndex, incidents: Incident[]): { nodes: 
         : inc.detectionSource === 'COMPLAINTS'
         ? 'PROBABLE_OUTAGE'
         : 'CONFIRMED_OUTAGE';
-    raise(inc.assetId, s);
-    if (index.substations.has(inc.assetId)) {
-      (index.feedersBySubstation.get(inc.assetId) ?? []).forEach(f => raise(f.id, s));
+    if (index.transformers.has(inc.assetId)) {
+      raise(local, inc.assetId, s);
+      continue;
     }
-    // Everything downstream of a feeder/substation fault is shown affected (fault points refine it below)
-    if (!index.transformers.has(inc.assetId)) transformersUnder(index, inc.assetId).forEach(id => raise(id, s));
+    raise(line, inc.assetId, s);
+    if (index.substations.has(inc.assetId)) (index.feedersBySubstation.get(inc.assetId) ?? []).forEach(f => raise(line, f.id, s));
+    // The TPs that reported the outage are affected; without TP reports (complaints only) the whole line
+    const tpPoints = (inc.faultPoints ?? []).filter(p => p.kind === 'TRANSFORMER' && p.role === 'DOWNSTREAM');
+    if (tpPoints.length) tpPoints.forEach(p => raise(line, p.assetId, s));
+    else transformersUnder(index, inc.assetId).forEach(id => raise(line, id, s));
   }
-
 
   // Lines and TPs that are fault points of an open incident show their own point state
   for (const inc of incidents) {
-    if (inc.status === 'Restored' || inc.status === 'Closed') continue;
+    if (inc.status === 'Restored' || inc.status === 'Closed' || index.transformers.has(inc.assetId)) continue;
     for (const p of inc.faultPoints ?? []) {
       if (p.role === 'PRIMARY' || p.kind === 'CUSTOMER' || !p.state) continue;
-      state.set(
-        p.assetId,
-        p.state === 'CLOSED'
-          ? 'RESTORED'
-          : p.state === 'OPEN'
-          ? p.telemetry === 'OUTAGE'
-            ? 'CONFIRMED_OUTAGE'
-            : 'PROBABLE_OUTAGE'
-          : 'AWAITING_CONFIRMATION'
-      );
+      line.set(p.assetId, pointState(p));
     }
   }
+
+  // Along each feeder (breaker → TPs in order) nothing past a dead line section has supply
+  const isOut = (s: AssetState | undefined) => s === 'CONFIRMED_OUTAGE' || s === 'PROBABLE_OUTAGE';
+  for (const [feederId, trs] of index.transformersByFeeder) {
+    let carry: AssetState | undefined = isOut(line.get(feederId)) ? line.get(feederId) : undefined;
+    for (const t of trs) {
+      const own = line.get(t.id);
+      if (carry && STATUS_RANK[carry] > STATUS_RANK[own ?? 'HEALTHY']) line.set(t.id, carry);
+      else if (isOut(own)) carry = own;
+    }
+  }
+
+  const state = new Map<string, AssetState>();
+  for (const m of [line, local]) for (const [id, s] of m) if (STATUS_RANK[s] > STATUS_RANK[state.get(id) ?? 'HEALTHY']) state.set(id, s);
 
   const pos = (id: string) => index.positions.get(id) ?? { lat: 55, lng: 24.5 };
   const nodes: GridNode[] = [];
@@ -1049,7 +1096,8 @@ export function buildGrid(index: DatasetIndex, incidents: Incident[]): { nodes: 
       targetId,
       lineType,
       lengthKm: 0,
-      status: state.get(targetId) ?? 'HEALTHY',
+      // A span shows the line's state: a TP's own fault doesn't paint the line leading to it
+      status: line.get(targetId) ?? 'HEALTHY',
     });
 
   // 110 kV backbone between regional substations
