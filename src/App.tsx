@@ -63,6 +63,10 @@ import { TelemetryLogModal } from './components/TelemetryLogModal';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { Contractor } from './types/grid';
 
+const PANEL_WIDTH_KEY = 'audra404.panelWidth';
+const DEFAULT_PANEL_WIDTH = 440;
+const clampPanelWidth = (w: number) => Math.round(Math.min(Math.max(w, 320), Math.max(320, Math.min(960, window.innerWidth - 520))));
+
 export default function App() {
   // Data source: imported Excel dataset (default when it loads) or the scripted demo
   const [dataMode, setDataMode] = useState<DataMode>('DEMO');
@@ -144,6 +148,45 @@ export default function App() {
 
   // Sidebar Visibility Toggle for Fullscreen Map
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
+  // Right panel width, set by dragging its left edge (remembered in this browser)
+  const [panelWidth, setPanelWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(PANEL_WIDTH_KEY));
+      return saved ? clampPanelWidth(saved) : DEFAULT_PANEL_WIDTH;
+    } catch {
+      return DEFAULT_PANEL_WIDTH;
+    }
+  });
+  const savePanelWidth = (width: number) => {
+    const w = clampPanelWidth(width);
+    setPanelWidth(w);
+    try {
+      localStorage.setItem(PANEL_WIDTH_KEY, String(w));
+    } catch {
+      // storage unavailable: the width just isn't remembered
+    }
+  };
+  const startPanelResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = panelWidth;
+    let width = startWidth;
+    const move = (ev: PointerEvent) => {
+      width = clampPanelWidth(startWidth + (startX - ev.clientX));
+      setPanelWidth(width);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      savePanelWidth(width);
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
 
   // Modals
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -1218,7 +1261,14 @@ export default function App() {
 
         {/* RIGHT: Unified Operations & AI Dispatch Panel */}
         {isSidebarOpen && (
-          <div className="w-[400px] xl:w-[460px] shrink-0 h-full z-10 animate-fadeIn">
+          <div className="relative shrink-0 h-full z-10 animate-fadeIn" style={{ width: panelWidth }}>
+            {/* Drag the left edge to make the panel narrower or wider */}
+            <div
+              onPointerDown={startPanelResize}
+              onDoubleClick={() => savePanelWidth(DEFAULT_PANEL_WIDTH)}
+              className="absolute left-0 top-0 h-full w-1.5 -ml-0.5 z-20 cursor-col-resize hover:bg-sky-500/40 active:bg-sky-500/60 transition-colors"
+              title="Tempkite, kad pakeistumėte plotį (dukart spustelėkite – numatytasis)"
+            />
             <UnifiedOperationsPanel
               incidents={rankedIncidents}
               selectedIncident={

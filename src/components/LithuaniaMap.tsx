@@ -78,6 +78,8 @@ const LINE_STYLE: Record<TopologyLink['lineType'], { color: string; weight: numb
 };
 
 const PRIORITY_RING: Record<'P1' | 'P2', string> = { P1: '#ffffff', P2: '#fb923c' };
+/** Zoom from which crew pins show their call sign and time left (4 steps out from the closest zoom). */
+const CREW_DETAIL_ZOOM = 13;
 /** Complaint dots drawn in the country view (zoomed in, all in view are drawn). */
 const MAX_COUNTRY_COMPLAINTS = 1500;
 
@@ -539,10 +541,14 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
     for (const crew of visibleLayers.crews ? crews : []) {
       const busy = crew.status !== 'AVAILABLE';
       const plan = crewPlans.find(p => p.crewId === crew.id && !p.isDraft);
+      // Call sign and time left only when zoomed in (or for the open crew): from afar just the truck
+      const detailed = zoom >= CREW_DETAIL_ZOOM || crew.id === activeCrewId;
       // Estimated time until the crew's route is finished, shown next to the crew
       // ✓ only once every stop is confirmed in the field; an elapsed estimate alone is not completion
-      const eta = plan?.auto
-        ? plan.stops[0] && (zoom >= 9 || crew.id === activeCrewId)
+      const eta = !detailed
+        ? ''
+        : plan?.auto
+        ? plan.stops[0]
           ? ` ⏱ ${formatDuration((plan.stops[0].finishMs - nowMs) / 60_000)}`
           : ''
         : plan && plan.stops.length
@@ -560,7 +566,7 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
           // call sign shown when zoomed in or for the open crew
           html: `<div class="storm-crew-pin ${busy ? 'busy' : 'free'} ${crew.status === 'ON_SITE' ? 'onsite' : crew.status === 'EN_ROUTE' ? 'enroute' : ''} ${
             crew.id === activeCrewId ? 'active' : ''
-          }"><span class="storm-crew-truck">🚚</span>${zoom >= 9 || crew.id === activeCrewId ? `<b>${escapeHtml(crew.callSign)}</b>` : ''}${eta}</div>`,
+          } ${detailed ? '' : 'compact'}"><span class="storm-crew-truck">🚚</span>${detailed ? `<b>${escapeHtml(crew.callSign)}</b>` : ''}${eta}</div>`,
           iconSize: [0, 0],
         }),
       })

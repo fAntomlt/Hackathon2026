@@ -186,6 +186,14 @@
   outline-offset: 2px;
   z-index: 1;
 }
+.storm-crew-pin.compact {
+  padding: 1px 3px;
+  gap: 0;
+}
+.storm-crew-pin.compact .storm-crew-truck {
+  font-size: 12px;
+  line-height: 14px;
+}
 .storm-crew-pin.legend {
   transform: none;
   padding: 0 4px;
