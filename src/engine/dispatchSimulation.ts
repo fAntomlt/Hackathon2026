@@ -155,7 +155,9 @@ export function simulateDispatch(input: SimulationInput): Assignment[] {
     for (const x of state) if (!x.done && (!s || x.freeAt < s.freeAt)) s = x;
     if (!s) break;
     const t = s.freeAt;
-    if (t > untilMs && (s.future >= futurePerCrew || t > untilMs + horizonMs)) {
+    // A crew with a dispatcher's plan is projected through its whole queue
+    const limit = Math.max(futurePerCrew, overrides[s.crew.id]?.queue.length ?? 0);
+    if (t > untilMs && (s.future >= limit || t > untilMs + horizonMs)) {
       s.done = true;
       continue;
     }

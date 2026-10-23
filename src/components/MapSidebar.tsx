@@ -108,8 +108,9 @@ export const MapSidebar: React.FC<{
 
     <section>
       <SectionTitle>Brigados</SectionTitle>
-      <Row swatch={<span className="storm-crew-pin" style={{ transform: 'none' }}>🚚</span>} label="Laisva brigada" />
-      <Row swatch={<span className="storm-crew-pin busy" style={{ transform: 'none' }}>🚚</span>} label="Kelyje / darbuose" />
+      <Row swatch={<span className="storm-crew-pin legend free">🚚</span>} label="Laisva brigada" />
+      <Row swatch={<span className="storm-crew-pin legend busy enroute">🚚</span>} label="Važiuoja į objektą" />
+      <Row swatch={<span className="storm-crew-pin legend busy onsite">🚚</span>} label="Dirba objekte" />
       <Row swatch={<span className="w-5 border-t-2 border-dashed border-cyan-400" />} label="Planuojamas maršrutas" />
       <Row swatch={<span className="w-5 border-t-2 border-amber-400" />} label="Išsiųstas maršrutas" />
     </section>

@@ -57,7 +57,7 @@ import { MapComplaintPoint } from './components/LithuaniaMap';
 import { FieldReport, FieldStatus, applyClosure, isIncidentClosed } from './engine/faultClosure';
 import { CrewPlan, formatClockMs, formatDuration, nearestCrews, optimizeOrder, planRoute, soonestCrews } from './engine/crewRouting';
 import { UnifiedOperationsPanel } from './components/UnifiedOperationsPanel';
-import { AssetInspector } from './components/AssetInspector';
+import { AssetInspector, FaultInfo } from './components/AssetInspector';
 import { DataImportModal } from './components/DataImportModal';
 import { TelemetryLogModal } from './components/TelemetryLogModal';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
@@ -332,7 +332,8 @@ export default function App() {
       overrides: crewOverrides,
       startMs: selectedDay.startMs,
       untilMs: cursorMs,
-      horizonMs: 12 * 3600_000,
+      // Storm jobs take many hours: project far enough to show each crew's next jobs
+      horizonMs: 7 * 24 * 3600_000,
       futurePerCrew: 3,
     });
     // Decisions up to the replay time become final
@@ -399,7 +400,9 @@ export default function App() {
       // Current job and the next planned ones of every crew
       for (const crew of crewsView) {
         if (routeDraft?.crewId === crew.id) continue;
-        const jobs = (jobsByCrew.get(crew.id) ?? []).filter(a => a.finishMs > cursorMs).slice(0, 4);
+        // Current job + the next three, or the dispatcher's whole queue
+        const shown = 1 + Math.max(3, crewOverrides[crew.id]?.queue.length ?? 0);
+        const jobs = (jobsByCrew.get(crew.id) ?? []).filter(a => a.finishMs > cursorMs).slice(0, shown);
         if (!jobs.length) continue;
         plans.push({
           auto: true,
@@ -424,12 +427,46 @@ export default function App() {
           isDraft: false,
         });
       }
-      if (routeDraft) {
-        // A changed plan starts when the crew's current job is done, from that place
+      if (routeDraft && selectedDay) {
+        // Preview of the changed plan: the dispatch run with it, so its times match what will happen
+        // (it starts when the crew's current job is done, from that place)
         const crew = crewsView.find(c => c.id === routeDraft.crewId);
-        const job = currentJob(routeDraft.crewId);
-        const incs = routeDraft.incidentIds.map(id => scoredById.get(id)).filter((i): i is Incident => Boolean(i));
-        if (crew) plans.push({ ...planRoute(job ? { ...crew, ...job.to } : crew, incs, assetPositions, job ? job.finishMs : nowMs, true), auto: true });
+        const removed = upcomingJobs(routeDraft.crewId).map(a => a.taskId).filter(id => !routeDraft.incidentIds.includes(id));
+        const preview = simulateDispatch({
+          tasks: dispatchTasks,
+          crews: baseCrews,
+          committed: dispatchLog.current.filter(a => a.decidedAt <= cursorMs),
+          overrides: { ...crewOverrides, [routeDraft.crewId]: { at: cursorMs, queue: routeDraft.incidentIds, excluded: removed } },
+          startMs: selectedDay.startMs,
+          untilMs: cursorMs,
+          horizonMs: 7 * 24 * 3600_000,
+          futurePerCrew: 0,
+        });
+        const byTask = new Map(preview.filter(a => a.crewId === routeDraft.crewId && a.decidedAt > cursorMs).map(a => [a.taskId, a]));
+        const jobs = routeDraft.incidentIds.map(id => byTask.get(id)).filter((a): a is Assignment => Boolean(a));
+        if (crew)
+          plans.push({
+            auto: true,
+            crewId: crew.id,
+            callSign: crew.callSign,
+            origin: { lat: crew.lat, lng: crew.lng },
+            stops: jobs.map(a => ({
+              incidentId: a.taskId,
+              assetId: scoredById.get(a.taskId)?.assetId ?? a.taskId,
+              title: taskTitles.get(a.taskId) ?? a.taskId,
+              ...a.to,
+              travelMinutes: Math.round((a.arriveMs - a.decidedAt) / 60_000),
+              repairMinutes: Math.round((a.finishMs - a.arriveMs) / 60_000),
+              arriveMs: a.arriveMs,
+              finishMs: a.finishMs,
+              restored: false,
+              confirmed: false,
+              inspectionOnly: a.inspectionOnly,
+            })),
+            startMs: cursorMs,
+            finishMs: jobs.at(-1)?.finishMs ?? cursorMs,
+            isDraft: true,
+          });
       }
       return plans;
     }
@@ -446,7 +483,7 @@ export default function App() {
     }
     return plans;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoActive, crewsView, jobsByCrew, crewRoutes, routeDraft, crews, scoredById, taskTitles, assetPositions, nowMs, cursorMs]);
+  }, [autoActive, selectedDay, dispatchTasks, baseCrews, crewsView, jobsByCrew, crewOverrides, crewRoutes, routeDraft, crews, scoredById, taskTitles, assetPositions, nowMs, cursorMs]);
 
   // Incidents on a dispatched route show the crew's estimated finish time as their ETA
   const rankedIncidents = useMemo(() => {
@@ -503,6 +540,15 @@ export default function App() {
 
   // Clicking a crew on the map opens it in the crews panel: its route, or a new draft
   const handleCrewClick = (crewId: string) => {
+    // The crew's current job opens in the object window (status, arrival, finish)
+    const jobAsset = autoActive
+      ? scoredById.get(currentJob(crewId)?.taskId ?? '')?.assetId
+      : crewPlans.find(p => p.crewId === crewId && !p.isDraft)?.stops.find(st => !st.confirmed)?.assetId;
+    const jobNode = jobAsset ? nodes.find(n => n.id === jobAsset) : undefined;
+    if (jobNode) {
+      setSelectedAsset(jobNode);
+      focusOnAsset(jobNode.id);
+    }
     setOpenCrewId(crewId);
     setRouteDraft(crewRoutes[crewId] || autoActive ? null : { crewId, incidentIds: [] });
     setIsSidebarOpen(true);
@@ -942,8 +988,44 @@ export default function App() {
     return undefined;
   };
 
+  // The fault at an object and the crew on it (automatic dispatch: its job; manual: its route stop)
+  const faultInfoFor = (inc: Incident): FaultInfo => {
+    let crew: FaultInfo['crew'];
+    const job = autoActive ? simAssignments.find(a => a.taskId === inc.id) : undefined;
+    const manualPlan = autoActive ? undefined : crewPlans.find(p => !p.isDraft && p.stops.some(st => st.incidentId === inc.id));
+    const stop = manualPlan?.stops.find(st => st.incidentId === inc.id);
+    const timing = job
+      ? { crewId: job.crewId, departMs: job.decidedAt, arriveMs: job.arriveMs, finishMs: job.finishMs }
+      : stop && manualPlan
+      ? { crewId: manualPlan.crewId, departMs: manualPlan.startMs, arriveMs: stop.arriveMs, finishMs: stop.finishMs }
+      : undefined;
+    const c = timing && crewsView.find(x => x.id === timing.crewId);
+    if (timing && c) {
+      crew = {
+        callSign: c.callSign,
+        name: c.name,
+        members: c.members.map(m => m.name),
+        phone: c.phone,
+        phase: timing.departMs > nowMs ? 'PLANNED' : timing.arriveMs > nowMs ? 'EN_ROUTE' : 'ON_SITE',
+        ...timing,
+      };
+    }
+    return {
+      title: inc.title,
+      priorityClass: inc.priority?.priorityClass,
+      customers: inc.affectedCustomers,
+      pointsClosed: inc.closure?.closed ?? 0,
+      pointsTotal: inc.closure?.total ?? inc.faultPoints?.length ?? 1,
+      powerBack: Boolean(inc.restoredAt || inc.closure?.primaryTelemetryRestored),
+      nowMs,
+      crew,
+    };
+  };
+
   // Route block of a crew in the crews panel: dispatched route, draft being built, or a start button
-  const routeCandidates = rankedIncidents.filter(i => !isIncidentClosed(i));
+  // Jobs a crew can still take: open, and (automatic dispatch) not already under way with another crew
+  const startedJobs = new Set(autoActive ? simAssignments.filter(a => a.decidedAt <= cursorMs).map(a => a.taskId) : []);
+  const routeCandidates = rankedIncidents.filter(i => !isIncidentClosed(i) && !startedJobs.has(i.id));
   const incidentsById = new Map(rankedIncidents.map(i => [i.id, i]));
   const renderCrewRoute = (crewId: string): React.ReactNode => {
     const crew = crewsView.find(c => c.id === crewId);
@@ -978,7 +1060,16 @@ export default function App() {
         onCancel={() => handleCancelRoute(crewId)}
         auto={
           autoActive
-            ? { manual: Boolean(crewOverrides[crewId]), currentIncidentId: currentJob(crewId)?.taskId, nowMs: cursorMs }
+            ? {
+                manual: Boolean(crewOverrides[crewId]),
+                currentIncidentId: currentJob(crewId)?.taskId,
+                nowMs: cursorMs,
+                // While the plan is changed, the job in progress stays first (it isn't part of the change)
+                current: (() => {
+                  const job = currentJob(crewId);
+                  return job && { incidentId: job.taskId, title: taskTitles.get(job.taskId) ?? job.taskId, arriveMs: job.arriveMs, finishMs: job.finishMs };
+                })(),
+              }
             : undefined
         }
       />
@@ -1083,14 +1174,11 @@ export default function App() {
               nearestCrews={nearestForAsset(selectedAsset.id)}
               {...(() => {
                 const inc = openIncidentAt(selectedAsset);
-                const job = inc && autoActive ? simAssignments.find(a => a.taskId === inc.id && a.decidedAt <= cursorMs) : undefined;
-                if (job) {
-                  const cs = callSigns.get(job.crewId) ?? job.crewId;
-                  return {
-                    handledBy: job.arriveMs > cursorMs ? `${cs} (atvyks ${formatClockMs(job.arriveMs)})` : `${cs} (vietoje, baigs ${formatClockMs(job.finishMs)})`,
-                  };
-                }
-                return { onDispatchCrew: inc ? (crewId: string) => planCrewToIncident(crewId, inc.id) : undefined };
+                if (!inc) return {};
+                const fault = faultInfoFor(inc);
+                // A crew already on the way or on site: nothing to send
+                const started = fault.crew && fault.crew.phase !== 'PLANNED';
+                return { fault, onDispatchCrew: started ? undefined : (crewId: string) => planCrewToIncident(crewId, inc.id) };
               })()}
             />
           )}

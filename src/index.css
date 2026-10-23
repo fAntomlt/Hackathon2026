@@ -140,25 +140,59 @@
   pointer-events: none;
 }
 .storm-crew-pin {
-  transform: translate(-50%, -50%);
+  /* Pin sits above the crew's position, pointing at it, so the object underneath stays clickable */
+  position: relative;
+  transform: translate(-50%, calc(-100% - 7px));
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   white-space: nowrap;
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: rgba(6, 182, 212, 0.9);
-  color: #020617;
+  padding: 2px 7px 2px 4px;
+  border-radius: 9999px;
+  border: 1.5px solid #ffffff;
+  background: #22c55e;
+  color: #04220f;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
-}
-.storm-crew-pin.busy {
-  background: rgba(245, 158, 11, 0.95);
-}
-.storm-crew-pin {
+  line-height: 16px;
+  box-shadow: 0 0 0 2px rgba(2, 6, 23, 0.55), 0 3px 8px rgba(0, 0, 0, 0.6);
   cursor: pointer;
 }
+.storm-crew-pin::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  transform: translateX(-50%);
+  border: 6px solid transparent;
+  border-bottom: 0;
+  border-top-color: #ffffff;
+}
+.storm-crew-truck {
+  font-size: 14px;
+  line-height: 16px;
+}
+.storm-crew-pin.enroute {
+  background: #facc15;
+  color: #1c1400;
+}
+.storm-crew-pin.onsite {
+  background: #f97316;
+  color: #1c0a00;
+}
 .storm-crew-pin.active {
-  outline: 2px solid #ffffff;
-  outline-offset: 1px;
+  outline: 2px solid #22d3ee;
+  outline-offset: 2px;
+  z-index: 1;
+}
+.storm-crew-pin.legend {
+  transform: none;
+  padding: 0 4px;
+  font-size: 9px;
+}
+.storm-crew-pin.legend::after {
+  display: none;
 }
 .storm-route-stop {
   transform: translate(-50%, -50%);

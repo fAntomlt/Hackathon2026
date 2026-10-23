@@ -29,9 +29,44 @@ interface AssetInspectorProps {
   nearestCrews?: CrewDistance[];
   // Plans the crew to this object's fault (only offered when the object has an open incident)
   onDispatchCrew?: (crewId: string) => void;
-  // A crew already on this fault (e.g. "JUR-1 vietoje, baigs 12:41")
-  handledBy?: string;
+  // The open fault at this object and the crew handling it
+  fault?: FaultInfo;
 }
+
+export interface FaultInfo {
+  title: string;
+  priorityClass?: string;
+  customers: number;
+  pointsClosed: number;
+  pointsTotal: number;
+  powerBack: boolean; // meters show the supply is back
+  nowMs: number;
+  crew?: {
+    callSign: string;
+    name: string;
+    members: string[];
+    phone: string;
+    phase: 'PLANNED' | 'EN_ROUTE' | 'ON_SITE';
+    departMs: number;
+    arriveMs: number;
+    finishMs: number;
+  };
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+// Clock time with the day when it is after today ("09:48 (+1 d.)")
+function clockFrom(nowMs: number, ms: number): string {
+  const d = new Date(ms);
+  const days = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date(nowMs).setHours(0, 0, 0, 0)) / 86_400_000);
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return days > 0 ? `${time} (+${days} d.)` : time;
+}
+
+const PHASE_LABEL: Record<NonNullable<FaultInfo['crew']>['phase'], string> = {
+  PLANNED: 'Brigada suplanuota',
+  EN_ROUTE: 'Brigada kelyje',
+  ON_SITE: 'Šalinama vietoje',
+};
 
 export const AssetInspector: React.FC<AssetInspectorProps> = ({
   asset,
@@ -40,7 +75,7 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
   onSelectNode,
   nearestCrews = [],
   onDispatchCrew,
-  handledBy,
+  fault,
 }) => {
   if (!asset) return null;
 
@@ -55,6 +90,8 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
         return 'bg-amber-500/20 text-amber-400 border-amber-500/50';
       case 'RESTORED':
         return 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50';
+      case 'AWAITING_CONFIRMATION':
+        return 'bg-teal-500/20 text-teal-300 border-teal-500/50';
       case 'HEALTHY':
         return 'bg-sky-500/20 text-sky-400 border-sky-500/50';
       default:
@@ -105,6 +142,8 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
                 ? 'Tikėtinas gedimas'
                 : asset.status === 'RESTORED'
                 ? 'Galia atstatyta'
+                : asset.status === 'AWAITING_CONFIRMATION'
+                ? 'Įtampa grįžo, laukia patvirtinimo'
                 : 'Nominali būsena'}
             </span>
           </div>
@@ -116,6 +155,58 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Open fault here and the crew handling it */}
+        {fault && (
+          <div className="p-2.5 rounded-xl bg-slate-950/80 border border-amber-500/40 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase text-amber-300 font-bold">Gedimas</div>
+                <div className="text-[11.5px] text-slate-100 font-bold truncate" title={fault.title}>{fault.title}</div>
+              </div>
+              {fault.priorityClass && (
+                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${fault.priorityClass === 'P1' ? 'bg-red-600 text-white' : fault.priorityClass === 'P2' ? 'bg-orange-500 text-slate-950' : 'bg-slate-700 text-slate-200'}`}>
+                  {fault.priorityClass}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+              <div><div className="text-slate-500 uppercase">Vartotojai</div><div className="text-slate-100 font-bold">{fault.customers.toLocaleString('lt-LT')}</div></div>
+              <div><div className="text-slate-500 uppercase">Taškai</div><div className="text-slate-100 font-bold">{fault.pointsClosed}/{fault.pointsTotal} uždaryta</div></div>
+              <div><div className="text-slate-500 uppercase">Įtampa</div><div className={fault.powerBack ? 'text-teal-300 font-bold' : 'text-red-400 font-bold'}>{fault.powerBack ? 'grįžo' : 'nėra'}</div></div>
+            </div>
+            {fault.crew ? (
+              <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-amber-200 flex items-center gap-1">
+                    <Truck className="w-3.5 h-3.5" /> {PHASE_LABEL[fault.crew.phase]}: {fault.crew.callSign}
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">{fault.crew.name} · {fault.crew.members.join(', ')}</div>
+                <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+                  <div>
+                    <div className="text-slate-500 uppercase text-[9.5px]">{fault.crew.phase === 'ON_SITE' ? 'Atvyko' : 'Atvyks'}</div>
+                    <div className="text-slate-100 font-bold">{clockFrom(fault.nowMs, fault.crew.arriveMs)}</div>
+                    {fault.crew.phase !== 'ON_SITE' && (
+                      <div className="text-slate-500 text-[9.5px]">po {formatDuration((fault.crew.arriveMs - fault.nowMs) / 60_000)}</div>
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-slate-500 uppercase text-[9.5px]">Baigs (numatoma)</div>
+                    <div className="text-slate-100 font-bold">{clockFrom(fault.nowMs, fault.crew.finishMs)}</div>
+                    <div className="text-slate-500 text-[9.5px]">po {formatDuration((fault.crew.finishMs - fault.nowMs) / 60_000)}</div>
+                  </div>
+                </div>
+                {fault.crew.phase === 'PLANNED' && (
+                  <div className="text-[9.5px] text-slate-500">Išvyks {clockFrom(fault.nowMs, fault.crew.departMs)}, baigusi dabartinį darbą</div>
+                )}
+                <div className="text-[9.5px] text-slate-500">{fault.crew.phone}</div>
+              </div>
+            ) : (
+              <div className="p-1.5 rounded border border-red-500/40 bg-red-500/10 text-[10.5px] text-red-200">Laukia brigados – žr. artimiausias brigadas žemiau</div>
+            )}
+          </div>
+        )}
 
         {/* Critical Facility Tag */}
         {asset.criticalFacility && (
@@ -163,9 +254,6 @@ export const AssetInspector: React.FC<AssetInspectorProps> = ({
             <div className="text-[10px] uppercase text-cyan-400 font-bold flex items-center gap-1">
               <Truck className="w-3 h-3" /> Artimiausios brigados
             </div>
-            {handledBy && (
-              <div className="p-1.5 rounded border border-amber-500/40 bg-amber-500/10 text-[10.5px] text-amber-200">Gedimą jau šalina: {handledBy}</div>
-            )}
             {nearestCrews.map((c, i) => {
               // With automatic dispatch every crew is busy: it takes this job when its current one is done
               const available = c.crew.status === 'AVAILABLE' || Boolean(c.freeLabel);

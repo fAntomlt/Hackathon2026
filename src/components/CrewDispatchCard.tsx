@@ -25,7 +25,12 @@ interface CrewDispatchCardProps {
   candidates?: Incident[];
   // Automatic dispatch: the plan comes from the dispatch (current job first); `manual` when the
   // dispatcher changed it. Stops finish on their own; "Grąžinti" returns to the automatic plan.
-  auto?: { manual: boolean; currentIncidentId?: string; nowMs: number };
+  auto?: {
+    manual: boolean;
+    currentIncidentId?: string;
+    nowMs: number;
+    current?: { incidentId: string; title: string; arriveMs: number; finishMs: number };
+  };
 }
 
 /** Route of one crew: draft (being built on the map) or dispatched, with per-stop and total ETA. */
@@ -48,7 +53,13 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
   candidates = [],
   auto,
 }) => {
-  const addable = candidates.filter(i => !plan.stops.some(s => s.incidentId === i.id));
+  // Clock time, with the day when it falls after today (storm jobs run past midnight)
+  const ref = new Date(auto?.nowMs ?? plan.startMs);
+  const clock = (ms: number) => {
+    const days = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date(ref).setHours(0, 0, 0, 0)) / 86_400_000);
+    return days > 0 ? `${formatClockMs(ms)} (+${days} d.)` : formatClockMs(ms);
+  };
+  const addable = candidates.filter(i => !plan.stops.some(s => s.incidentId === i.id) && i.id !== auto?.current?.incidentId);
   const done = !plan.isDraft && plan.stops.length > 0 && plan.stops.every(s => s.confirmed);
   const overdue = !plan.isDraft && !done && nowMs >= plan.finishMs;
   const remaining = plan.finishMs - (plan.isDraft ? plan.startMs : nowMs);
@@ -95,7 +106,24 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1.5">
-        {plan.stops.length === 0 && (
+        {/* Changing an automatic plan: the job in progress stays first and can't be removed */}
+        {auto && plan.isDraft && auto.current && (
+          <div className="flex items-start gap-2 opacity-80" title="Dabartinis darbas baigiamas, planas keičiamas nuo jo pabaigos">
+            <span className="mt-0.5 w-4 h-4 shrink-0 rounded-full text-[9px] font-bold flex items-center justify-center bg-amber-400 text-slate-950">1</span>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-1 min-w-0">
+                <PriorityBadge priority={incidentsById.get(auto.current.incidentId)?.priority} />
+                <span className="text-slate-200 truncate" title={auto.current.title}>
+                  {auto.current.title}
+                </span>
+              </div>
+              <div className="text-[10px] text-amber-300">
+                {auto.current.arriveMs > auto.nowMs ? `kelyje · atvyks ${clock(auto.current.arriveMs)}, ` : 'vykdoma · '}baigs {clock(auto.current.finishMs)}
+              </div>
+            </div>
+          </div>
+        )}
+        {plan.stops.length === 0 && !(auto && plan.isDraft && auto.current) && (
           <div className="text-slate-500 font-sans">
             Pridėkite stoteles iš sąrašo žemiau arba spauskite gedimus žemėlapyje.
           </div>
@@ -110,7 +138,7 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
                   stopDone ? 'bg-emerald-500 text-slate-950' : plan.isDraft ? 'bg-cyan-400 text-slate-950' : 'bg-amber-400 text-slate-950'
                 }`}
               >
-                {i + 1}
+                {i + 1 + (auto && plan.isDraft && auto.current ? 1 : 0)}
               </span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1 min-w-0">
@@ -122,13 +150,13 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
                 <div className="text-[10px] text-slate-500">
                   {auto && !plan.isDraft && s.incidentId === auto.currentIncidentId
                     ? s.arriveMs > auto.nowMs
-                      ? <span className="text-amber-300">kelyje · atvyks {formatClockMs(s.arriveMs)}, baigs {formatClockMs(s.finishMs)}</span>
-                      : <span className="text-amber-300">vykdoma · baigs {formatClockMs(s.finishMs)}{s.inspectionOnly ? ' · apžiūra' : ''}</span>
+                      ? <span className="text-amber-300">kelyje · atvyks {clock(s.arriveMs)}, baigs {clock(s.finishMs)}</span>
+                      : <span className="text-amber-300">vykdoma · baigs {clock(s.finishMs)}{s.inspectionOnly ? ' · apžiūra' : ''}</span>
                     : s.restored
                     ? 'gedimas uždarytas'
                     : s.confirmed
                     ? 'brigada patvirtino'
-                    : `kelias ${formatDuration(s.travelMinutes)} · ${formatClockMs(s.arriveMs)}–${formatClockMs(s.finishMs)}${
+                    : `kelias ${formatDuration(s.travelMinutes)} · ${clock(s.arriveMs)}–${clock(s.finishMs)}${
                         s.inspectionOnly ? ' · apžiūra' : ''
                       }`}
                 </div>
@@ -156,7 +184,7 @@ export const CrewDispatchCard: React.FC<CrewDispatchCardProps> = ({
         <div className="px-3 py-2 border-t border-slate-800 flex items-center justify-between">
           <span className="text-slate-400">{auto && !plan.isDraft ? 'Plano pabaiga' : 'Pašalinta iki'}</span>
           <span className="text-amber-300 font-bold text-xs">
-            {formatClockMs(plan.finishMs)}
+            {clock(plan.finishMs)}
             {!done && <span className="text-slate-400 font-normal"> · {formatDuration(remaining / 60_000)}</span>}
           </span>
         </div>

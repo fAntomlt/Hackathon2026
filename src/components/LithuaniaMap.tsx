@@ -556,7 +556,11 @@ export const LithuaniaMap: React.FC<LithuaniaMapProps> = ({
         zIndexOffset: 1000,
         icon: L.divIcon({
           className: '',
-          html: `<div class="storm-crew-pin ${busy ? 'busy' : ''} ${crew.id === activeCrewId ? 'active' : ''}">🚚${eta}</div>`,
+          // A pin above the crew's position (the object under it stays clickable); colour = state,
+          // call sign shown when zoomed in or for the open crew
+          html: `<div class="storm-crew-pin ${busy ? 'busy' : 'free'} ${crew.status === 'ON_SITE' ? 'onsite' : crew.status === 'EN_ROUTE' ? 'enroute' : ''} ${
+            crew.id === activeCrewId ? 'active' : ''
+          }"><span class="storm-crew-truck">🚚</span>${zoom >= 9 || crew.id === activeCrewId ? `<b>${escapeHtml(crew.callSign)}</b>` : ''}${eta}</div>`,
           iconSize: [0, 0],
         }),
       })
